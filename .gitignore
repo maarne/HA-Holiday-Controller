@@ -1,0 +1,81 @@
+# ------------------------------------------------------------------
+# Secrets & sensitive files — NEVER commit these
+# ------------------------------------------------------------------
+secrets.yaml
+*.secret
+*.secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+*.keystore
+credentials.json
+*.token
+*.token.json
+auth.json
+netrc
+.netrc
+
+# Home Assistant sensitive data
+.storage/
+.cloud/
+# Google calendar/service account tokens
+.google.*
+.ha_run/
+deps/
+home-assistant_v2.db*
+home-assistant.log*
+.UUID
+onboarding
+
+# ------------------------------------------------------------------
+# Secrets scans: catches committed secrets before they land
+# ------------------------------------------------------------------
+.gitleaks.toml
+trufflehog*.yaml
+
+# ------------------------------------------------------------------
+# Python
+# ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ------------------------------------------------------------------
+# Node / frontend tooling
+# ------------------------------------------------------------------
+node_modules/
+dist/
+.npm/
+*.log
+
+# ------------------------------------------------------------------
+# Home Assistant config artifacts (if HA config lives in this repo)
+# ------------------------------------------------------------------
+*.db
+*.db-shm
+*.db-wal
+/www/
+blueprints/derived/
+
+# ------------------------------------------------------------------
+# Editors & OS
+# ------------------------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/settings.example.json
+*.swp
+*~
+.DS_Store
+Thumbs.db
