@@ -188,6 +188,45 @@ run_routine:
       selector:
         boolean:
 
+run_sequence:
+  fields:
+    steps:
+      required: true
+      example: '[{"play_sound": {"asset": "thunder"}}, {"delay": 1}, {"fade": {"entity_id": "light.porch", "mode": "fade_in", "duration": 3}}]'
+      selector:
+        object:
+    policy:
+      default: interrupt
+      selector:
+        select:
+          options:
+            - interrupt
+            - skip
+            - queue
+    key:
+      example: adhoc_show
+      selector:
+        text:
+
+list_routines:
+  fields: {}
+
+save_routine:
+  fields:
+    routine:
+      required: true
+      example: '{"id": "porch_scare", "name": "Porch Scare", "trigger": [{"platform": "state", "entity_id": "binary_sensor.porch_motion", "to": "on"}], "condition": [{"holiday": "Halloween"}], "actions": [{"play_sound": {"asset": "thunder"}}]}'
+      selector:
+        object:
+
+delete_routine:
+  fields:
+    routine_id:
+      required: true
+      example: porch_scare
+      selector:
+        text:
+
 upload_audio:
   fields:
     file_id:

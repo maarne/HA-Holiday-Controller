@@ -3,34 +3,42 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.util import dt as dt_util
+from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.trigger import async_validate_trigger_config
 
-from .actions import ActionEngine
 from .actions.fades import spec_from_dict as fade_spec_from_dict
+from .actions.sequence import OVERLAP_POLICIES, steps_from_list
 from .actions.sound import spec_from_dict as sound_spec_from_dict
-from .condition import ConditionContext, evaluate
+from .audio_services import get_catalog
 from .const import (
     DATA_COORDINATOR,
-    DATA_ENGINE,
     DOMAIN,
     MAX_FADE_STEP_INTERVAL,
     MIN_FADE_STEP_INTERVAL,
     OVERRIDE_MODES,
+    SERVICE_DELETE_ROUTINE,
     SERVICE_FADE,
+    SERVICE_LIST_ROUTINES,
     SERVICE_PLAY_SOUND,
     SERVICE_RUN_ROUTINE,
+    SERVICE_RUN_SEQUENCE,
+    SERVICE_SAVE_ROUTINE,
     SERVICE_SET_VOLUME,
     SERVICE_STOP,
     SERVICE_STOP_SOUND,
 )
-from .coordinator import HolidayControllerCoordinator
 from .models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES
 from .palettes import fade_with_palette, prepare_steps
+from .parsers import canonical_routine, stored_routine_id
+from .runtime import async_execute_routine, ensure_enabled, get_coordinator, get_engine
+from .triggers import normalize_triggers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,27 +114,23 @@ RUN_ROUTINE_SCHEMA = vol.Schema(
     }
 )
 
+RUN_SEQUENCE_SCHEMA = vol.Schema(
+    {
+        vol.Required("steps"): list,
+        vol.Optional("policy", default="interrupt"): vol.In(OVERLAP_POLICIES),
+        vol.Optional("key"): cv.string,
+    }
+)
 
-def _engine(hass: HomeAssistant) -> ActionEngine:
-    """Return the action engine, or raise when the entry is not loaded."""
-    engine = hass.data.get(DOMAIN, {}).get(DATA_ENGINE)
-    if engine is None:
-        raise HomeAssistantError("Holiday Automation Controller is not loaded")
-    return engine
+SAVE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine"): dict})
 
-
-def _coordinator(hass: HomeAssistant) -> HolidayControllerCoordinator:
-    """Return the coordinator, or raise when the entry is not loaded."""
-    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
-    if coordinator is None:
-        raise HomeAssistantError("Holiday Automation Controller is not loaded")
-    return coordinator
+DELETE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine_id"): cv.string})
 
 
 async def _async_handle_fade(call: ServiceCall) -> None:
     """Handle the fade service call."""
-    engine = _engine(call.hass)
-    _ensure_enabled(engine)
+    engine = get_engine(call.hass)
+    ensure_enabled(engine)
     try:
         coordinator = call.hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
         spec = fade_spec_from_dict(
@@ -140,8 +144,8 @@ async def _async_handle_fade(call: ServiceCall) -> None:
 
 async def _async_handle_play_sound(call: ServiceCall) -> None:
     """Handle the play_sound service call."""
-    engine = _engine(call.hass)
-    _ensure_enabled(engine)
+    engine = get_engine(call.hass)
+    ensure_enabled(engine)
     try:
         data = dict(call.data)
         data.setdefault("entity_id", engine.sound.default_players)
@@ -160,13 +164,13 @@ async def _async_handle_play_sound(call: ServiceCall) -> None:
 
 async def _async_handle_stop_sound(call: ServiceCall) -> None:
     """Handle the stop_sound service call."""
-    engine = _engine(call.hass)
+    engine = get_engine(call.hass)
     await engine.sound.async_stop(list(call.data["entity_id"]))
 
 
 async def _async_handle_set_volume(call: ServiceCall) -> None:
     """Handle the set_volume service call."""
-    engine = _engine(call.hass)
+    engine = get_engine(call.hass)
     await engine.sound.async_set_volume(
         list(call.data["entity_id"]), float(call.data["volume_level"])
     )
@@ -174,7 +178,7 @@ async def _async_handle_set_volume(call: ServiceCall) -> None:
 
 async def _async_handle_stop(call: ServiceCall) -> None:
     """Handle the stop service call (cancel fades and sequences)."""
-    engine = _engine(call.hass)
+    engine = get_engine(call.hass)
     targets: list[str] | None = call.data.get("entity_id")
     sequences = engine.sequences.cancel(targets=targets, reason="stop_service")
     fades = engine.fades.cancel(targets=targets, reason="stop_service")
@@ -183,56 +187,111 @@ async def _async_handle_stop(call: ServiceCall) -> None:
 
 async def _async_handle_run_routine(call: ServiceCall) -> None:
     """Run a stored routine, evaluating its conditions first."""
-    engine = _engine(call.hass)
-    _ensure_enabled(engine)
-    coordinator = _coordinator(call.hass)
+    await async_execute_routine(
+        call.hass,
+        str(call.data["routine_id"]),
+        skip_conditions=bool(call.data.get("skip_conditions", False)),
+        source="service",
+    )
+
+
+async def _async_handle_run_sequence(call: ServiceCall) -> None:
+    """Run an ad-hoc sequence of action steps (no stored routine)."""
+    engine = get_engine(call.hass)
+    ensure_enabled(engine)
+    coordinator = get_coordinator(call.hass)
     data = coordinator.data or {}
-
-    routine_id = str(call.data["routine_id"]).strip()
-    routines = data.get("routines", [])
-    routine = next((r for r in routines if r.id.lower() == routine_id.lower()), None)
-    if routine is None:
-        known = ", ".join(r.id for r in routines) or "none configured"
-        raise ServiceValidationError(f"Unknown routine {routine_id!r} ({known})")
-
-    if not call.data.get("skip_conditions", False):
-        context = ConditionContext(
-            hass=call.hass,
-            now=dt_util.now(),
-            holidays=data.get("holidays", []),
-            occurrence=data.get("occurrence"),
-            force_holiday=data.get("override_mode") == "force_on",
-        )
-        if not evaluate(routine.conditions, context):
-            _LOGGER.debug("Routine %r skipped: conditions not met", routine.id)
-            return
-
     try:
-        steps = prepare_steps(routine.steps, data, engine.sound.default_players)
+        steps = steps_from_list(list(call.data["steps"]))
+        prepared = prepare_steps(steps, data, engine.sound.default_players)
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
-    job = engine.sequences.start(f"routine:{routine.id}", steps, policy=routine.policy)
+    job = engine.sequences.start(
+        str(call.data.get("key") or "sequence"), prepared, policy=call.data["policy"]
+    )
     if job is not None:
         engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
-    if job is None:
-        _LOGGER.info(
-            "Routine %r skipped: busy and policy is %r", routine.id, routine.policy
-        )
 
 
-def _ensure_enabled(engine: ActionEngine) -> None:
-    if not engine.sound.enabled:
-        raise ServiceValidationError(
-            "Controller is forced off; select Auto or Force on first"
+async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
+    """Return stored routines (raw + parsed state) and editor reference data."""
+    coordinator = get_coordinator(call.hass)
+    engine = get_engine(call.hass)
+    data = coordinator.data or {}
+    parsed = {routine.id: routine for routine in data.get("routines", [])}
+    running = {
+        job.key for job in engine.sequences.jobs if job.status in ("pending", "running")
+    }
+    routines = []
+    for item in (data.get("stored") or {}).get("routines") or []:
+        routine_id = stored_routine_id(item)
+        routine = parsed.get(routine_id) if routine_id else None
+        name = routine.name if routine else None
+        if name is None and isinstance(item, Mapping):
+            name = item.get("name")
+        routines.append(
+            {
+                "id": routine_id or "",
+                "name": name or routine_id or "",
+                "valid": routine is not None,
+                "busy": bool(routine) and f"routine:{routine.id}" in running,
+                "definition": dict(item) if isinstance(item, Mapping) else item,
+            }
         )
+    return {
+        "routines": routines,
+        "holidays": [
+            {"id": holiday.id, "name": holiday.name, "enabled": holiday.enabled}
+            for holiday in data.get("holidays", [])
+        ],
+        "palettes": [
+            {"id": palette.id, "name": palette.name, "colors": list(palette.colors)}
+            for palette in data.get("palettes", [])
+        ],
+        "audio": [
+            {
+                "id": asset.id,
+                "name": asset.name,
+                "default_volume": asset.default_volume,
+            }
+            for asset in get_catalog(call.hass).assets
+        ],
+        "policies": list(OVERLAP_POLICIES),
+    }
+
+
+async def _async_handle_save_routine(call: ServiceCall) -> dict[str, Any]:
+    """Validate and persist a routine definition from the visual editor."""
+    coordinator = get_coordinator(call.hass)
+    raw = call.data["routine"]
+    if not isinstance(raw, Mapping):
+        raise ServiceValidationError("'routine' must be a mapping")
+    try:
+        canonical = canonical_routine(raw)
+        triggers = normalize_triggers(canonical["trigger"])
+        if triggers:
+            await async_validate_trigger_config(call.hass, triggers)
+    except Exception as err:  # noqa: BLE001 - surface any validation failure
+        raise ServiceValidationError(f"Invalid routine: {err}") from err
+    saved = await coordinator.async_save_routine(canonical)
+    return {"routine": saved}
+
+
+async def _async_handle_delete_routine(call: ServiceCall) -> dict[str, Any]:
+    """Delete a stored routine by id."""
+    coordinator = get_coordinator(call.hass)
+    routine_id = str(call.data["routine_id"])
+    if not await coordinator.async_delete_routine(routine_id):
+        raise ServiceValidationError(f"Unknown routine {routine_id!r}")
+    return {"deleted": routine_id}
 
 
 async def _async_handle_controls(call: ServiceCall) -> None:
     try:
         if call.service == "set_override":
-            await _coordinator(call.hass).async_set_controls(**dict(call.data))
+            await get_coordinator(call.hass).async_set_controls(**dict(call.data))
         else:
-            await _coordinator(call.hass).async_set_controls(
+            await get_coordinator(call.hass).async_set_controls(
                 master_volume=call.data["volume_level"]
             )
     except ValueError as err:
@@ -293,4 +352,35 @@ def async_setup_actions(hass: HomeAssistant) -> None:
                 ),
             }
         ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RUN_SEQUENCE,
+        _async_handle_run_sequence,
+        schema=RUN_SEQUENCE_SCHEMA,
+    )
+    # Routine editing is administrator-only (mirrors the audio admin actions).
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_LIST_ROUTINES,
+        _async_handle_list_routines,
+        schema=vol.Schema({}, extra=vol.ALLOW_EXTRA),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_SAVE_ROUTINE,
+        _async_handle_save_routine,
+        schema=SAVE_ROUTINE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_DELETE_ROUTINE,
+        _async_handle_delete_routine,
+        schema=DELETE_ROUTINE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )

@@ -1,0 +1,116 @@
+"""Shared routine execution used by the service API and the trigger engine.
+
+Keeping this in one place means a routine started by a stored trigger, by the
+``run_routine`` action, or by the visual editor's "Test" button all take the
+exact same path: find the routine, evaluate its conditions, snapshot palettes
+and default players, then hand the steps to the sequence runner.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
+
+from .actions import ActionEngine
+from .condition import ConditionContext, evaluate
+from .const import DATA_COORDINATOR, DATA_ENGINE, DOMAIN
+from .models import Routine
+from .palettes import prepare_steps
+
+if TYPE_CHECKING:
+    from .actions.sequence import SequenceJob
+    from .coordinator import HolidayControllerCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def get_engine(hass: HomeAssistant) -> ActionEngine:
+    """Return the action engine, or raise when the entry is not loaded."""
+    engine = hass.data.get(DOMAIN, {}).get(DATA_ENGINE)
+    if engine is None:
+        raise HomeAssistantError("Holiday Automation Controller is not loaded")
+    return engine
+
+
+def get_coordinator(hass: HomeAssistant) -> HolidayControllerCoordinator:
+    """Return the coordinator, or raise when the entry is not loaded."""
+    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
+    if coordinator is None:
+        raise HomeAssistantError("Holiday Automation Controller is not loaded")
+    return coordinator
+
+
+def ensure_enabled(engine: ActionEngine) -> None:
+    """Refuse new work while the controller is forced off."""
+    if not engine.sound.enabled:
+        raise ServiceValidationError(
+            "Controller is forced off; select Auto or Force on first"
+        )
+
+
+def find_routine(
+    coordinator: HolidayControllerCoordinator, routine_id: str
+) -> Routine | None:
+    """Find a stored routine by id, case-insensitively."""
+    wanted = routine_id.strip().lower()
+    routines = (coordinator.data or {}).get("routines", [])
+    return next((r for r in routines if r.id.lower() == wanted), None)
+
+
+async def async_execute_routine(
+    hass: HomeAssistant,
+    routine_id: str,
+    *,
+    skip_conditions: bool = False,
+    source: str = "service",
+) -> SequenceJob | None:
+    """Run a stored routine after evaluating its conditions.
+
+    Returns the started job, or ``None`` when the conditions were not met or the
+    overlap policy skipped it. Raises ``ServiceValidationError`` for an unknown
+    id or invalid step parameters, and when the controller is forced off.
+    """
+    engine = get_engine(hass)
+    ensure_enabled(engine)
+    coordinator = get_coordinator(hass)
+    data = coordinator.data or {}
+
+    routine = find_routine(coordinator, routine_id)
+    if routine is None:
+        known = ", ".join(r.id for r in data.get("routines", [])) or "none configured"
+        raise ServiceValidationError(f"Unknown routine {routine_id!r} ({known})")
+
+    if not skip_conditions:
+        context = ConditionContext(
+            hass=hass,
+            now=dt_util.now(),
+            holidays=data.get("holidays", []),
+            occurrence=data.get("occurrence"),
+            force_holiday=data.get("override_mode") == "force_on",
+        )
+        if not evaluate(routine.conditions, context):
+            _LOGGER.debug(
+                "Routine %r (%s) skipped: conditions not met", routine.id, source
+            )
+            return None
+
+    try:
+        steps = prepare_steps(routine.steps, data, engine.sound.default_players)
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+
+    job = engine.sequences.start(f"routine:{routine.id}", steps, policy=routine.policy)
+    if job is not None:
+        engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
+    else:
+        _LOGGER.info(
+            "Routine %r (%s) skipped: busy and policy is %r",
+            routine.id,
+            source,
+            routine.policy,
+        )
+    return job

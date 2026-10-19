@@ -80,6 +80,19 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Tests | Python unit/service suites, dependency-free Node card smoke tests (`scripts/test-frontend.sh`, CI job), and live HA Lovelace/editor/override/volume checks. |
 | Phase gate | **304 Python tests, 97.02% coverage; 10 frontend tests; ruff check/format and hassfest green.** Live card/editor, busy updates, cancellation, restart persistence, master multiplication and options/default targets verified. |
 
+### Phase 6 decisions
+
+| Decision | Choice |
+|---|---|
+| Trigger engine | Integration-owned subscriptions built on HA's generic trigger helpers (`async_validate_trigger_config` / `async_initialize_triggers`) rather than hand-rolled listeners. Supported platforms: `state`, `time`, `time_pattern`, `sun`, `event`, `homeassistant`, `numeric_state`, `webhook`. A trigger schedules the same routine runtime the service uses, so conditions/force-off/overlap policy still gate it. |
+| Re-subscription | Subscriptions are keyed by routine id + canonical trigger JSON; the 60 s coordinator refresh is a no-op when nothing changed, and `save_routine`/`delete_routine` attach/detach listeners live — no integration reload. Invalid trigger configs are logged and skipped without failing setup. |
+| Shared runtime | Routine execution extracted to `runtime.py` (`async_execute_routine`), called by both `run_routine` and the trigger action. |
+| Editor UI | HA sidebar panel registered via `panel_custom.async_register_panel` (guarded by `frontend.async_panel_exists`), served as a dependency-free `holiday-panel` web component with guided trigger/condition/action editors plus a per-item raw-JSON fallback. The module URL is version-suffixed for cache-busting, and only response-returning services are called with `return_response` (`run_routine` is not). `panel_custom` is intentionally **not** a manifest dependency: it would force `frontend` setup, which fails in the pytest harness, while registration itself only needs `hass.data[DATA_PANELS]`. |
+| Editor API | New services: `list_routines` (response), `save_routine`/`delete_routine` (admin-only, response), `run_sequence` (normal). Saves are atomic through a coordinator store lock that preserves holidays/palettes; `canonical_routine` keeps raw condition/action mappings so the editor round-trips losslessly. |
+| Boundary refresh | Precise event-driven refresh via `async_track_point_in_utc_time` at the next window start/end or date rollover instead of relying on the 60 s tick; naive and aware clocks are normalised through `dt_util.as_utc`. |
+| Tests | `tests/test_triggers.py`, `tests/test_routine_editor.py`, `tests/test_boundaries.py`, plus dependency-free Node panel smoke tests run by `scripts/test-frontend.sh`. |
+| Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff check/format and hassfest green.** Live panel list/create/save/delete, a panel-created routine firing from a state change with no automation, and the sidebar panel rendering verified on the dev instance. |
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user
@@ -94,9 +107,11 @@ All triggers, actions, fades, audio, and UI live inside HA.
   named global palette ids and holiday inline/reference overrides.
 - ~~**`routine.busy` sensor** not exposed~~ — resolved in Phase 5 with per-routine
   binary sensors and event-driven dashboard attributes.
-- **Window-boundary refresh**: the coordinator ticks every 60 s; event-driven refresh at
-  window start/end is still Phase 6.
-- **Trigger subscription** (integration-owned listeners, no automation) is Phase 6.
+- ~~**Window-boundary refresh**: the coordinator ticks every 60 s~~ — **resolved in
+  Phase 6**: the coordinator schedules an exact refresh at the next window start/end or
+  date rollover (`_next_boundary` + `async_track_point_in_utc_time`).
+- ~~**Trigger subscription** (integration-owned listeners, no automation)~~ —
+  **resolved in Phase 6** with `triggers.py::TriggerEngine`.
 - **YAML re-import**: editing `holiday_controller:` YAML after the entry exists is
   ignored (single instance). Entry removal retains data: re-seeding requires an empty
   holiday/routine store too (back up first; clear only that store with HA stopped).
@@ -175,16 +190,21 @@ routines:
 ## 3. Feature design
 
 ### 3.1 Triggers
-**Shipped in Phase 3 (service + blueprint):** routines are executed by calling the
+**Shipped in Phase 6 (built-in engine):** the integration itself subscribes to routine
+triggers through HA's generic trigger helpers (`triggers.py::TriggerEngine`), so **no HA
+automation is needed** — you pick an entity in the UI and it just works. `state`, `time`,
+`time_pattern`, `sun`, `event`, `homeassistant`, `numeric_state` and `webhook` are
+supported. A subscription fires the same `async_execute_routine` runtime the service
+uses, so conditions, force-off and the overlap policy all still apply. Subscriptions are
+keyed by routine id + trigger JSON so the periodic coordinator refresh never churns them,
+and `save_routine`/`delete_routine` add or drop listeners live.
+
+**Shipped in Phase 3 (service + blueprint):** routines are also executed by calling the
 service `holiday_controller.run_routine` from any HA automation. Blueprints shipped:
 - `motion_to_routine.yaml` — motion sensor → `run_routine` (the routine's own
   conditions do the holiday/window/weekday gating).
 - `holiday_window_condition.yaml` — reusable trigger + holiday/time/weekday gate +
   action wrapper.
-
-**Phase 6 (built-in engine):** the integration itself subscribes to
-`async_track_state_change_event` for routine triggers, so **no HA automation is
-needed** — you pick an entity in the UI and it just works.
 
 Trigger platforms: `state` (motion, doors, buttons), `time`, `time_pattern`, `sun`
 (sunset/sunrise ± offset), `event` (custom bus events), `webhook`, `homeassistant`
@@ -274,9 +294,12 @@ Shared condition evaluator: `holiday_active`, `time_window`, `weekdays`,
 - **Config/options flow** (Settings → Devices & Services) for the basics.
 - **Lovelace card** `holiday-card` (Phase 5): current holiday, countdown, routine buttons,
   master volume, three-way override (force on / force off / auto), audio links.
-- **Routine editor**: phase 6 may ship a custom panel (JS module served from the
-  integration, panel registered the same way `panel_custom` does) for building
-  routines visually; YAML remains fully supported.
+- **Routine editor (Phase 6)**: a sidebar panel (`holiday-panel`, registered via
+  `panel_custom`) for building routines visually — pick a routine, edit triggers,
+  conditions and actions with guided fields, or drop to raw JSON per item. Saves go
+  through the same admin services (`save_routine`/`delete_routine`/`list_routines`) and
+  the same validation path as YAML/public actions; YAML remains fully supported. The
+  panel module only builds DOM via `textContent`/`setAttribute`, never `innerHTML`.
 
 ---
 
@@ -304,15 +327,18 @@ test-project/
 │   ├── select.py · number.py  # persistent override + master volume controls
 │   ├── binary_sensor.py       # per-routine busy state via dispatcher
 │   ├── palettes.py            # validation and per-run color/default-target snapshot
+│   ├── runtime.py             # phase 6: shared routine execution (service + triggers)
+│   ├── triggers.py            # phase 6: built-in trigger engine (HA trigger helpers)
 │   ├── actions/
 │   │   ├── lights.py          # color utils + light calls
 │   │   ├── fades.py           # fade engine (curves, multi-color, accel)
 │   │   ├── sound.py           # playback / volume
 │   │   └── sequence.py        # routine runner, cancellation, overlap policy
-│   ├── triggers/              # phase 6: built-in listeners
 │   ├── services.yaml
 │   ├── strings.json · translations/en.json
-│   └── panel/holiday-card.js   # phase 5 card + visual card-config editor
+│   └── panel/                 # phase 5/6 JS
+│       ├── holiday-card.js    # card + visual card-config editor
+│       └── holiday-panel.js   # sidebar routine editor
 ├── blueprints/automation/holiday_controller/
 │   ├── motion_to_routine.yaml
 │   └── holiday_window_condition.yaml
@@ -320,6 +346,8 @@ test-project/
 │   ├── test_calendar.py · test_conditions.py · test_parsers.py · test_routines.py
 │   ├── test_blueprints.py · test_sensor.py · test_fades.py · test_sequence.py
 │   ├── test_services.py · test_media_source.py · test_init.py
+│   ├── test_triggers.py · test_routine_editor.py · test_boundaries.py
+│   └── frontend/               # node:test smoke tests (card + panel)
 ├── dev/mosquitto.conf         # fake-motion MQTT broker config (§6.3)
 ├── docs/  triggers.md · fades.md · audio.md · routines.md
 ├── requirements_test.txt
@@ -429,7 +457,8 @@ HACS validation added at `v0.1.0` release.
 | 2 | Curve math + frame-count + cancellation tests; visual check on demo lights |
 | 3 | Condition truth table; blueprints instantiate through HA's automation component (hassfest has no blueprint check) **and** load live on the dev instance |
 | 4 | Upload validation + permissions + persistence suites; real native file-picker upload on dev instance, then Media-panel browse/playback (generic custom-source upload is not supported by HA) |
-| 5–6 | Card smoke tests + manual QA checklist |
+| 5 | Card + override + volume smoke tests; manual QA checklist |
+| 6 | Python suites for triggers/editor/boundaries + Node panel smoke tests; live panel list/create/save/delete and a motion trigger firing with no automation |
 | 7 | Full suite + evening soak, logs clean |
 
 ---
@@ -452,5 +481,8 @@ HACS validation added at `v0.1.0` release.
 1. ~~**`accelerate` default curve exponent** — expose `n` or ship presets?~~
    **Resolved in Phase 2:** expose `exponent` (1–10, default **3.0**) on the `fade`
    service; presets can be layered on later if needed. (See Phase 2 decisions.)
-2. **Routine editor:** is the custom panel (phase 6) worth it, or is YAML +
-   blueprint enough for your use?
+2. ~~**Routine editor:** is the custom panel (phase 6) worth it, or is YAML +
+   blueprint enough for your use?~~
+   **Resolved in Phase 6:** shipped the visual editor as a sidebar panel, backed by the
+   same validation/execution path as the public services; YAML + blueprints remain
+   supported alongside it. (See Phase 6 decisions.)

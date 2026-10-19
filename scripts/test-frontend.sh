@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker run --rm -v "$PWD":/src -w /src node:24-alpine \
-  node --test tests/frontend/holiday-card.test.cjs
+  sh -c 'node --test tests/frontend/*.test.cjs'

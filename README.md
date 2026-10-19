@@ -5,9 +5,10 @@ holidays, attach **routines** (a choreographed sequence of light/color fades, so
 and delays), and trigger them from anything in HA — motion sensors, buttons, your own
 automations — with holiday/time/weekday gating handled for you.
 
-> **Status:** Phase 5 (dashboard). Shipped: holiday calendar, fades, sound, routines,
-> blueprints, validated audio library, dashboard card, persistent overrides/master
-> volume, busy sensors, and named palettes. Integration-owned triggers come later.
+> **Status:** Phase 6 (triggers + editor). Shipped: holiday calendar, fades, sound,
+> routines, blueprints, validated audio library, dashboard card, persistent
+> overrides/master volume, busy sensors, named palettes, integration-owned triggers
+> (no automation needed) and a sidebar routine editor. Polish/release (v0.1.0) next.
 
 ## Requirements
 
@@ -146,6 +147,14 @@ Tools, automations, scripts or the dashboard.
 | `delete_audio` | `asset_id` | — |
 | `set_override` | `mode` (`auto`, `force_on`, `force_off`) | `holiday_id` |
 | `set_master_volume` | `volume_level` (0–1 multiplier) | — |
+| `run_sequence` | `steps` (list) | `policy` |
+| `list_routines` | — | — (returns routines + holidays/palettes/audio/policies) |
+| `save_routine` | `routine` (mapping) | — (admin only; create or replace by `id`) |
+| `delete_routine` | `routine_id` | — (admin only) |
+
+`run_sequence` runs an ad-hoc ordered list of routine steps (the same step grammar as a
+routine's `actions`) without storing a routine. `list_routines`, `save_routine` and
+`delete_routine` back the visual editor; see **Routine editor** below.
 
 `routine_id` is matched case-insensitively. An unknown id raises a validation error;
 if the routine's conditions fail, the call logs at debug level and returns without
@@ -292,6 +301,52 @@ always true.
 > `inputs:` is rejected by Home Assistant with
 > `not a valid option, did you mean 'input'?`.
 
+## Built-in triggers (no automation needed)
+
+From v0.1.0 the integration also subscribes to routine triggers itself, so a routine can
+fire with **no automation and no blueprint**. Add a `trigger` list to a routine; supported
+platforms are `state`, `time`, `time_pattern`, `sun`, `event`, `homeassistant`,
+`numeric_state` and `webhook`. When a trigger fires, the routine runs through the same
+path as `run_routine`, so its `condition` list, the force-off override and the overlap
+policy all still apply.
+
+```yaml
+routines:
+  - id: porch_scare
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.porch_motion
+        to: "on"
+      - platform: sun
+        event: sunset
+        offset: "-00:30"
+    condition:
+      - holiday: Halloween
+    actions:
+      - play_sound: { asset: thunder }
+      - fade: { entity_id: light.porch, mode: fade_in, colors: [orange, purple] }
+```
+
+Triggers are validated with HA's own trigger schemas; an invalid trigger is logged and
+skipped without stopping the integration. Changing a routine (e.g. via the editor or a
+restart) re-registers only what actually changed.
+
+## Routine editor (sidebar panel)
+
+The integration registers a **Holiday Controller** entry in the HA sidebar (same idea as
+`panel_custom`). It lists your routines and holidays and lets you build a routine
+visually:
+
+- pick a routine on the left, edit its name/ID, overlap policy, triggers, conditions and
+  actions on the right with guided fields;
+- any item can be switched to **Advanced (JSON)** to edit the raw mapping when the guided
+  form does not cover a case;
+- **Save** validates through the same parser as YAML import and returns errors as text;
+  **Save & run now** also fires the routine once; **Delete** removes it.
+
+Administrator access is required. Saves are atomic and update live trigger subscriptions
+without an integration reload. YAML and the blueprints keep working alongside the editor.
+
 ## Dashboard card
 
 The integration serves its card from HA itself; no npm install or external CDN is needed.
@@ -369,9 +424,10 @@ Palette choices and default player targets are snapshotted before a routine star
 
 ## Limitations (v0.1)
 
-- The coordinator refreshes every 60 s; window boundaries are not event-driven yet.
-- Triggers are driven by blueprints/automations; the integration does not subscribe to
-  entity state changes itself (planned).
+- The panel editor covers the common trigger/condition/action shapes with guided fields;
+  anything else is editable as raw JSON per item.
+- Only the trigger platforms listed above are supported; other HA trigger types fall back
+  to a raw-JSON trigger the engine may reject (shown as an error).
 
 ## Development
 
@@ -383,7 +439,7 @@ docker compose -f docker-compose.dev.yml up -d
 ./scripts/lint.sh          # ruff check + format
 ./scripts/test.sh          # pytest + coverage floor 90%
 ./scripts/hassfest.sh      # official hassfest validation
-./scripts/test-frontend.sh # dependency-free Node card smoke tests
+./scripts/test-frontend.sh # dependency-free Node card + panel smoke tests
 ```
 
 See `PLAN.md` for the design, phase roadmap and testing strategy.

@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -17,7 +19,7 @@ from homeassistant.util import dt as dt_util
 from .calendar import HolidayOccurrence, find_active_holiday, is_within_window
 from .const import DATA_ENGINE, DOMAIN, OVERRIDE_MODES, UPDATE_INTERVAL_SECONDS
 from .palettes import palettes_from_list
-from .parsers import parse_stored
+from .parsers import canonical_routine, parse_stored, stored_routine_id
 from .store import HolidayStore, async_finish_transaction
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,12 +53,17 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass, 1, "holiday_controller_controls"
         )
         self._control_lock = asyncio.Lock()
+        self._store_lock = asyncio.Lock()
         self._closing = False
+        self._boundary_unsub: CALLBACK_TYPE | None = None
 
     async def async_shutdown(self) -> None:
         """Join controls before the next entry can reload their persisted state."""
         self._closing = True
+        self._cancel_boundary_refresh()
         async with self._control_lock:
+            pass
+        async with self._store_lock:
             pass
         await super().async_shutdown()
 
@@ -134,8 +141,111 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Return current state — parse the store and evaluate the calendar."""
         stored = await self.store.async_load()
-        return self._evaluate(stored)
+        data = self._evaluate(stored)
+        self._schedule_boundary_refresh(data)
+        return data
 
+    # ------------------------------------------------------------------
+    # Routine editing (Phase 6 visual editor backend)
+    # ------------------------------------------------------------------
+
+    async def async_save_routine(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist one routine (replacing any same-id one) and republish."""
+        return await async_finish_transaction(self._async_save_routine(dict(raw)))
+
+    async def _async_save_routine(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        async with self._store_lock:
+            if self._closing:
+                raise ValueError("Controller is unloading")
+            canonical = canonical_routine(raw)
+            stored = dict(await self.store.async_load() or {})
+            routines = [
+                item
+                for item in stored.get("routines") or []
+                if (stored_routine_id(item) or "").lower() != canonical["id"].lower()
+            ]
+            routines.append(canonical)
+            stored["routines"] = routines
+            await self.store.async_save(stored)
+            self.async_set_updated_data(self._evaluate(stored))
+            return canonical
+
+    async def async_delete_routine(self, routine_id: str) -> bool:
+        """Delete a routine by id; returns False when it was not present."""
+        return await async_finish_transaction(self._async_delete_routine(routine_id))
+
+    async def _async_delete_routine(self, routine_id: str) -> bool:
+        async with self._store_lock:
+            if self._closing:
+                raise ValueError("Controller is unloading")
+            wanted = routine_id.strip().lower()
+            stored = dict(await self.store.async_load() or {})
+            routines = list(stored.get("routines") or [])
+            kept = [
+                item
+                for item in routines
+                if (stored_routine_id(item) or "").lower() != wanted
+            ]
+            if len(kept) == len(routines):
+                return False
+            stored["routines"] = kept
+            await self.store.async_save(stored)
+            self.async_set_updated_data(self._evaluate(stored))
+            return True
+
+    # ------------------------------------------------------------------
+    # Precise window-boundary refresh (Phase 6)
+    # ------------------------------------------------------------------
+
+    def _schedule_boundary_refresh(self, data: dict[str, Any]) -> None:
+        """Wake the coordinator exactly at the next window/date boundary."""
+        self._cancel_boundary_refresh()
+
+        def _tick(_now: datetime) -> None:
+            self._boundary_unsub = None
+            if self._closing:
+                return
+            self.hass.async_create_task(self.async_request_refresh())
+
+        when = self._next_boundary(data)
+        if when is not None:
+            self._boundary_unsub = async_track_point_in_utc_time(self.hass, _tick, when)
+
+    def _cancel_boundary_refresh(self) -> None:
+        if self._boundary_unsub is not None:
+            self._boundary_unsub()
+            self._boundary_unsub = None
+
+    @staticmethod
+    def _next_boundary(data: dict[str, Any]) -> datetime | None:
+        """Earliest future time the window state can change (local clock).
+
+        Always includes the next local midnight (holiday date rollover) and the
+        active holiday's window start/end for today and tomorrow.
+        """
+        now = dt_util.now()
+        now_utc = dt_util.as_utc(now)
+        candidates: list[datetime] = [
+            dt_util.start_of_local_day(now) + timedelta(days=1)
+        ]
+        window = data.get("active_window")
+        if data.get("occurrence") is not None and window is not None:
+            start_of_day = dt_util.start_of_local_day(now)
+            for offset in (0, 1):
+                day = start_of_day + timedelta(days=offset)
+                for value in (window.start, window.end):
+                    if value is None:
+                        continue
+                    candidate = day + timedelta(
+                        hours=value.hour,
+                        minutes=value.minute,
+                        seconds=value.second,
+                    )
+                    if dt_util.as_utc(candidate) > now_utc:
+                        candidates.append(candidate)
+        return min(candidates)
+
+    @callback
     def _evaluate(self, stored: dict[str, Any]) -> dict[str, Any]:
         """Compute the effective holiday without re-reading disk on a control change."""
         holidays, routines, errors = parse_stored(stored)

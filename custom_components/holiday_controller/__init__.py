@@ -6,15 +6,18 @@ import logging
 from pathlib import Path
 
 import voluptuous as vol
+from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .actions import ActionEngine
 from .audio import AudioCatalog
 from .audio_services import async_setup_audio_services
 from .const import (
+    CARD_MODULE_URL,
     CONF_AUDIO_MAX_SIZE_MB,
     CONF_DEFAULT_MEDIA_PLAYERS,
     CONF_FADE_STEP_INTERVAL,
@@ -22,14 +25,18 @@ from .const import (
     DATA_AUDIO,
     DATA_COORDINATOR,
     DATA_ENGINE,
+    DATA_TRIGGERS,
     DEFAULT_AUDIO_MAX_SIZE_MB,
     DEFAULT_FADE_STEP_INTERVAL,
     DOMAIN,
+    PANEL_MODULE_URL,
+    PANEL_URL_PATH,
 )
 from .coordinator import HolidayControllerCoordinator
 from .media_source import AudioFileView
 from .services import async_setup_actions
 from .store import HolidayStore
+from .triggers import TriggerEngine
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +70,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
-                "/holiday_controller/holiday-card.js",
+                CARD_MODULE_URL,
                 str(Path(__file__).parent / "panel" / "holiday-card.js"),
                 cache_headers=False,
-            )
+            ),
+            StaticPathConfig(
+                PANEL_MODULE_URL,
+                str(Path(__file__).parent / "panel" / "holiday-panel.js"),
+                cache_headers=False,
+            ),
         ]
     )
 
@@ -129,6 +141,22 @@ async def async_setup_entry(
     hass.data[DOMAIN][DATA_AUDIO] = audio
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
+    # Phase 6: subscribe stored routine triggers directly (no automations needed)
+    # and keep them in sync with whatever the coordinator publishes.
+    triggers = TriggerEngine(hass)
+    hass.data[DOMAIN][DATA_TRIGGERS] = triggers
+    await triggers.async_apply(coordinator.data.get("routines", []))
+
+    @callback
+    def _apply_triggers() -> None:
+        hass.async_create_task(
+            triggers.async_apply((coordinator.data or {}).get("routines", []))
+        )
+
+    entry.async_on_unload(coordinator.async_add_listener(_apply_triggers))
+
+    await _async_register_panel(hass)
+
     # Forward platform setup (sensor)
     await hass.config_entries.async_forward_entry_setups(
         entry, ["sensor", "select", "number", "binary_sensor"]
@@ -142,6 +170,11 @@ async def async_unload_entry(
 ) -> bool:
     """Unload a config entry."""
     data = hass.data.get(DOMAIN, {})
+
+    # Detach triggers first so nothing new starts while we tear down.
+    triggers: TriggerEngine | None = data.pop(DATA_TRIGGERS, None)
+    if triggers is not None:
+        await triggers.async_shutdown()
 
     # Cancel any running fades/sequences before tearing down.
     engine: ActionEngine | None = data.pop(DATA_ENGINE, None)
@@ -161,8 +194,30 @@ async def async_unload_entry(
     )
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        if frontend.async_panel_exists(hass, PANEL_URL_PATH):
+            frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
 
     return unload_ok
+
+
+async def _async_register_panel(hass: HomeAssistant) -> None:
+    """Register the visual routine editor in the sidebar (admin only, once)."""
+    if frontend.async_panel_exists(hass, PANEL_URL_PATH):
+        return
+    # Cache-bust the module so an integration update is picked up without a
+    # hard refresh (static paths are matched by path, so the query is ignored).
+    integration = await async_get_integration(hass, DOMAIN)
+    module_url = f"{PANEL_MODULE_URL}?v={integration.version}"
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEL_URL_PATH,
+        webcomponent_name="holiday-panel",
+        sidebar_title="Holiday Controller",
+        sidebar_icon="mdi:calendar-star",
+        module_url=module_url,
+        config={"domain": DOMAIN},
+        require_admin=True,
+    )
 
 
 async def _async_update_listener(

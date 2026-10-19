@@ -283,6 +283,56 @@ def routine_from_dict(raw: Any) -> Routine:
     )
 
 
+def stored_routine_id(item: Any) -> str | None:
+    """Best-effort id for a raw stored routine, without full validation.
+
+    Mirrors ``routine_from_dict``'s rule (explicit ``id`` wins, else a slug of
+    ``name``) so editor saves can replace an existing entry even when another
+    stored routine in the list is malformed.
+    """
+    if not isinstance(item, Mapping):
+        return None
+    routine_id = item.get("id")
+    if isinstance(routine_id, str) and routine_id.strip():
+        return routine_id.strip()
+    name = item.get("name")
+    if isinstance(name, str) and name.strip():
+        return slug(name)
+    return None
+
+
+def canonical_routine(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a routine and return its canonical persisted form.
+
+    The raw trigger/condition/action mappings are kept (so the visual editor
+    round-trips every field, including ones it does not surface) while the
+    accepted aliases (``triggers``/``conditions``/``steps``) are normalized to
+    the canonical keys the parser reads.
+    """
+    routine = routine_from_dict(raw)
+
+    condition = raw.get("condition")
+    if condition is None:
+        condition = raw.get("conditions")
+    if condition is None:
+        condition = []
+
+    actions = raw.get("actions")
+    if actions is None:
+        actions = raw.get("steps")
+    if actions is None:
+        actions = []
+
+    return {
+        "id": routine.id,
+        "name": routine.name,
+        "trigger": list(routine.trigger),
+        "condition": list(condition),
+        "actions": list(actions),
+        "policy": routine.policy,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Whole store
 # ---------------------------------------------------------------------------

@@ -232,6 +232,34 @@
           "description": "Run the routine even when its conditions are not met (e.g. for manual testing from a dashboard)."
         }
       }
+    },
+    "run_sequence": {
+      "name": "Run a sequence",
+      "description": "Runs a list of action steps once, without a stored routine. Steps use the same keys as routine actions.",
+      "fields": {
+        "steps": {"name": "Steps", "description": "Ordered action steps, e.g. a play_sound step followed by a delay step."},
+        "policy": {"name": "Overlap policy", "description": "How this sequence behaves against a running one touching the same entities."},
+        "key": {"name": "Key", "description": "Label used in logs and to identify the job."}
+      }
+    },
+    "list_routines": {
+      "name": "List routines",
+      "description": "Returns stored routine definitions plus holidays, palettes and audio for the visual editor. Administrator only.",
+      "fields": {}
+    },
+    "save_routine": {
+      "name": "Save routine",
+      "description": "Create or replace a routine by id, validating its triggers, conditions and actions. Trigger subscriptions update immediately. Administrator only.",
+      "fields": {
+        "routine": {"name": "Routine", "description": "Full routine definition (id, name, trigger, condition, actions, policy)."}
+      }
+    },
+    "delete_routine": {
+      "name": "Delete routine",
+      "description": "Remove a stored routine and detach its triggers. Administrator only.",
+      "fields": {
+        "routine_id": {"name": "Routine ID", "description": "ID of the routine to delete."}
+      }
     }
   }
 }

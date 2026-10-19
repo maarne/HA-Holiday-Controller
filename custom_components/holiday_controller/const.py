@@ -35,13 +35,24 @@ SERVICE_STOP_SOUND = "stop_sound"
 SERVICE_SET_VOLUME = "set_volume"
 SERVICE_STOP = "stop"
 SERVICE_RUN_ROUTINE = "run_routine"
+# Phase 6: ad-hoc sequences and routine management (visual editor backend).
+SERVICE_RUN_SEQUENCE = "run_sequence"
+SERVICE_LIST_ROUTINES = "list_routines"
+SERVICE_SAVE_ROUTINE = "save_routine"
+SERVICE_DELETE_ROUTINE = "delete_routine"
 
 # hass.data keys
 DATA_ENGINE = "engine"
 DATA_COORDINATOR = "coordinator"
 DATA_AUDIO = "audio"
+DATA_TRIGGERS = "triggers"
 OVERRIDE_MODES = ("auto", "force_on", "force_off")
 SIGNAL_ROUTINES_UPDATED = f"{DOMAIN}_routines_updated"
+
+# Routine editor panel (Phase 6) and the Phase 5 Lovelace card module.
+PANEL_URL_PATH = "holiday-controller"
+PANEL_MODULE_URL = f"/{DOMAIN}/holiday-panel.js"
+CARD_MODULE_URL = f"/{DOMAIN}/holiday-card.js"
 
 # Storage (Home Assistant .storage/holiday_controller)
 STORAGE_VERSION = 1
