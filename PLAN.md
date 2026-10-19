@@ -93,6 +93,19 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Tests | `tests/test_triggers.py`, `tests/test_routine_editor.py`, `tests/test_boundaries.py`, plus dependency-free Node panel smoke tests run by `scripts/test-frontend.sh`. |
 | Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff check/format and hassfest green.** Live panel list/create/save/delete, a panel-created routine firing from a state change with no automation, and the sidebar panel rendering verified on the dev instance. |
 
+### Phase 7 decisions
+
+| Decision | Choice |
+|---|---|
+| Release packaging | `hacs.json` (name, `render_readme`, minimum `homeassistant`) plus a HACS-compliant `manifest.json`. Local brand assets ship under `custom_components/holiday_controller/brand/` (`icon.png` 256², `logo.png`/`dark_logo.png` 512×256) so the HACS “brands” check passes without needing a core-brands entry. |
+| Docs | The README stays the quickstart; `docs/routines.md`, `docs/triggers.md`, `docs/fades.md`, `docs/audio.md` are the reference and are cross-linked from the README. `CHANGELOG.md` (Keep a Changelog) records `v0.1.0`. |
+| Translations | `strings.json` and `translations/en.json` are kept byte-identical; every `services.yaml` entry has a matching `strings.json` `services` entry (checked) — nothing new to translate for this phase. |
+| HACS validation | The official HACS action validates over the GitHub API, so it cannot run against this GitLab remote. `scripts/hacs.sh` re-uses that same action image's **own** schemas (`HACS_MANIFEST_JSON_SCHEMA`, `INTEGRATION_MANIFEST_JSON_SCHEMA`) for the repository-local checks — `hacs.json`, each `manifest.json`, the `brand/icon.png` asset and the README/info file — and a `hacs` CI job runs it. The API-backed checks (topics, description, license, archived, brands CDN) still run with the official action on a GitHub mirror. |
+| CI | A `hacs` job joins `ruff`/`hassfest`; the `frontend` job now runs every `tests/frontend/*.test.cjs` (previously only the card file), matching `scripts/test-frontend.sh`. |
+| Tests | No new Python suites: the release gate is the full existing suite (coverage floor ≥90%), the frontend suite, ruff, hassfest and the HACS checks, plus an extended dev-instance soak with clean logs. |
+| Tagging | Tagging `v0.1.0` is a manual, user-owned step (the assistant never commits or tags). |
+| Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff (58 files), hassfest (1 integration / 0 invalid) and the HACS checks green; dev-instance soak with no integration errors.** |
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user
@@ -307,7 +320,7 @@ Shared condition evaluator: `holiday_active`, `time_window`, `weekdays`,
 
 ```
 test-project/
-├── README.md · PLAN.md · LICENSE · .gitignore
+├── README.md · PLAN.md · CHANGELOG.md · LICENSE · hacs.json · .gitignore
 ├── custom_components/holiday_controller/
 │   ├── __init__.py            # setup/unload, service registration, media source
 │   ├── manifest.json          # domain, dependencies: light, media_player
@@ -336,6 +349,8 @@ test-project/
 │   │   └── sequence.py        # routine runner, cancellation, overlap policy
 │   ├── services.yaml
 │   ├── strings.json · translations/en.json
+│   ├── brand/                 # phase 7: local HACS/HA brand assets
+│   │   └── icon.png · logo.png · dark_logo.png
 │   └── panel/                 # phase 5/6 JS
 │       ├── holiday-card.js    # card + visual card-config editor
 │       └── holiday-panel.js   # sidebar routine editor
@@ -349,7 +364,8 @@ test-project/
 │   ├── test_triggers.py · test_routine_editor.py · test_boundaries.py
 │   └── frontend/               # node:test smoke tests (card + panel)
 ├── dev/mosquitto.conf         # fake-motion MQTT broker config (§6.3)
-├── docs/  triggers.md · fades.md · audio.md · routines.md
+├── docs/  getting-started.md · routines.md · triggers.md · fades.md · audio.md
+├── scripts/  lint.sh · hassfest.sh · hacs.sh (+ hacs_validate.py) · test.sh · test-frontend.sh
 ├── requirements_test.txt
 ├── docker-compose.dev.yml     # local HA dev instance (see §6.3)
 ├── config/                    # dev instance HA config — GIT-IGNORED (contains secrets.yaml)
@@ -433,20 +449,28 @@ cleaned up.
   sound + slow-then-fast ramp; re-trigger mid-fade → clean abort; override "force off"
   wins over a running routine.
 
-### 6.4 CI — `.gitlab-ci.yml` (4 jobs on every push)
+### 6.4 CI — `.gitlab-ci.yml` (5 jobs on every push)
 
 1. **ruff** — lint + format
 2. **hassfest** — `ghcr.io/home-assistant/hassfest` validates manifest, services.yaml,
    translations
-3. **pytest --cov** — coverage floor ≥90% on pure logic (`calendar.py`, `fades.py`,
+3. **hacs** — `ghcr.io/hacs/action` image runs `scripts/hacs_validate.py` for the
+   repository-local HACS checks (hacs.json, manifest.json schemas, brand assets,
+   information file)
+4. **pytest --cov** — coverage floor ≥90% on pure logic (`calendar.py`, `fades.py`,
     `condition.py`)
-4. **frontend** — Node built-in tests for card rendering, API calls, disabled/error
-   states, busy indicators, safe text rendering and visual editor events (no npm deps).
+5. **frontend** — Node built-in tests for card rendering, API calls, disabled/error
+    states, busy indicators, safe text rendering and visual editor events (no npm deps).
 
 File ships in Phase 0; **enable the GitLab runner later** — tests also run fully
-local (`pytest`, `ruff`, hassfest via docker).
+local (`pytest`, `ruff`, hassfest, HACS via docker).
 
-HACS validation added at `v0.1.0` release.
+**HACS validation (Phase 7):** the API-backed half of the official HACS action (topics,
+description, license, archived, brands CDN) requires a GitHub repository, so it runs on a
+GitHub mirror. The GitLab CI job and `scripts/hacs.sh` cover everything checkable from the
+repository contents, using the action image's own schema objects. For the mirror itself,
+`.github/workflows/validate.yml` runs the official `hacs/action` (integration) and
+`home-assistant/actions/hassfest`.
 
 ### 6.5 Phase gates
 

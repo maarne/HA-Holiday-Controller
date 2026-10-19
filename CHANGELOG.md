@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-10-19
+
+Initial release. Requires Home Assistant **2026.10** or newer.
+
+### Added
+
+- **Holiday calendar** — fixed dates (`10-31`), nth weekday (`11 fourth-thu`),
+  explicit mappings, and spans that wrap the new year; optional per-holiday
+  `active_hours` window and `weekdays` filter. `sensor.current_holiday` exposes the
+  active/upcoming holiday, window and weekday state.
+- **Routines** — named, reusable sequences of light/color fades, sounds and delays,
+  with holiday/time/weekday/`light_level` conditions (including `and`/`or`/`not`
+  groups) and an overlap policy (`interrupt` / `queue` / `skip`).
+- **Fade engine** — `fade_in`, `fade_out`, `cycle`, `pulse` and `accelerate` modes,
+  multi-color interpolation, selectable curves and `exponent`, and a
+  `step_interval` flood guard. Prefers native `transition` for simple two-segment
+  fades.
+- **Sound** — `play_sound` / `stop_sound` / `set_volume`, multi-player playback with
+  a persistent master-volume multiplier, per-asset default volume and
+  `stop_others`.
+- **Audio library** — native file-picker `upload_audio`, URL `import_audio`
+  (public HTTP(S) only), `update_audio` / `delete_audio`, real format/duration
+  validation, size cap, SHA-256 de-duplication and stable ids. Uploads live in a
+  private directory and are played back through an authenticated media source.
+- **Built-in triggers** — the integration subscribes to routine triggers itself
+  (`state`, `time`, `time_pattern`, `sun`, `event`, `homeassistant`,
+  `numeric_state`, `webhook`), so routines fire with **no automation** required.
+- **Visual routine editor** — a `holiday-panel` entry in the sidebar for building and
+  saving routines, with guided fields and a per-item raw-JSON fallback. Admin only.
+- **Dashboard card** — dependency-free `holiday-card` with current/upcoming holiday,
+  countdown, routine buttons, master volume and a three-way override
+  (`auto` / `force_on` / `force_off`), plus a visual card-config editor.
+- **Palettes** — global fade palettes referenced or overridden per holiday, with
+  per-run snapshots.
+- **Blueprints** — `motion_to_routine.yaml` and `holiday_window_condition.yaml`.
+- **Config UI** — config/options flow plus one-time import of a
+  `holiday_controller:` YAML block.
+- **Busy sensors** — a per-routine `binary_sensor` that reflects whether a routine is
+  currently running.
+
+[0.1.0]: https://gitlab.arnefam.com/arnefam/home-assistant-holidays/-/releases/v0.1.0

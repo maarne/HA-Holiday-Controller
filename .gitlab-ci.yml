@@ -1,6 +1,6 @@
 # Lint + validate + test on every push.
-# Note: the runner is enabled later (PLAN §6.4) — all three jobs also run locally
-# via scripts/lint.sh, scripts/hassfest.sh, and scripts/test.sh.
+# Note: the runner is enabled later (PLAN §6.4) — all jobs also run locally via
+# scripts/lint.sh, scripts/hassfest.sh, scripts/hacs.sh and scripts/test.sh.
 
 stages:
   - lint
@@ -32,6 +32,17 @@ hassfest:
   script:
     - /usr/src/homeassistant/script/hassfest/docker/entrypoint.sh
 
+hacs:
+  stage: lint
+  # Re-uses the official HACS action image's schemas for the repository-local
+  # checks (hacs.json, manifest.json, brand assets, information file). The action's
+  # GitHub-API checks run on a GitHub mirror; see scripts/hacs.sh.
+  image:
+    name: ghcr.io/hacs/action:main
+    entrypoint: [""]
+  script:
+    - python3 "$CI_PROJECT_DIR/scripts/hacs_validate.py" "$CI_PROJECT_DIR"
+
 test:
   stage: test
   image: python:3.14-slim
@@ -47,4 +58,4 @@ frontend:
   stage: test
   image: node:24-alpine
   script:
-    - node --test tests/frontend/holiday-card.test.cjs
+    - node --test tests/frontend/*.test.cjs

@@ -1,0 +1,31 @@
+# HACS + hassfest validation on a GitHub mirror.
+#
+# HACS installs from GitHub and its validation action talks to the GitHub API, so this
+# workflow exists for the mirror repository. The GitLab pipeline (.gitlab-ci.yml) runs
+# the equivalent repository-local checks via scripts/hacs.sh; see PLAN §6.4.
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  hacs:
+    name: HACS Action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: HACS Action
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master

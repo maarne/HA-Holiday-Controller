@@ -5,10 +5,20 @@ holidays, attach **routines** (a choreographed sequence of light/color fades, so
 and delays), and trigger them from anything in HA — motion sensors, buttons, your own
 automations — with holiday/time/weekday gating handled for you.
 
-> **Status:** Phase 6 (triggers + editor). Shipped: holiday calendar, fades, sound,
-> routines, blueprints, validated audio library, dashboard card, persistent
-> overrides/master volume, busy sensors, named palettes, integration-owned triggers
-> (no automation needed) and a sidebar routine editor. Polish/release (v0.1.0) next.
+> **Status:** v0.1.0 — feature-complete and release-ready for Home Assistant 2026.10+.
+> Shipped: holiday calendar, fades, sound, routines, blueprints, validated audio
+> library, dashboard card, persistent overrides/master volume, busy sensors, named
+> palettes, integration-owned triggers (no automation needed) and a sidebar routine
+> editor. See [CHANGELOG.md](CHANGELOG.md).
+
+## Documentation
+
+- [Getting started](docs/getting-started.md) — install → first holiday → first routine.
+- [Routines](docs/routines.md) — schema, conditions, steps, overlap policy.
+- [Triggers](docs/triggers.md) — fire routines with no automation.
+- [Fades](docs/fades.md) — modes, curves, colours, palettes, flood protection.
+- [Audio](docs/audio.md) — upload/import, formats and limits, playback.
+- [Changelog](CHANGELOG.md) — what changed in each release.
 
 ## Requirements
 
@@ -22,6 +32,9 @@ automations — with holiday/time/weekday gating handled for you.
 1. Add this repository as a custom repository in HACS (type: Integration).
 2. Install **Holiday Automation Controller**.
 3. Restart Home Assistant.
+
+> HACS installs from **GitHub**. If your canonical remote is hosted elsewhere (this
+> project's origin is a GitLab instance), add the GitHub mirror's URL in step 1 instead.
 
 ### Manual
 
@@ -51,10 +64,11 @@ Integration → Holiday Automation Controller**). A `holiday_controller:` block 
 `configuration.yaml` is also supported: on first start it is imported into a config
 entry and seeds the persistent store. After that the store is the source of truth —
 editing the YAML block later has no effect. Removing the entry retains persisted
-configuration too. A clean re-import requires backing up and clearing only
+configuration too. Routines can be edited in the sidebar **Routine editor** panel (see
+below); re-importing a changed YAML block into an existing store is not supported. A
+clean re-import requires backing up and clearing only
 `.storage/holiday_controller` while HA is stopped, then removing/re-adding the entry;
-leave the separate audio and controls stores intact. Routine editing/re-import UI is
-not implemented yet.
+leave the separate audio and controls stores intact.
 
 ```yaml
 # configuration.yaml
@@ -439,6 +453,7 @@ docker compose -f docker-compose.dev.yml up -d
 ./scripts/lint.sh          # ruff check + format
 ./scripts/test.sh          # pytest + coverage floor 90%
 ./scripts/hassfest.sh      # official hassfest validation
+./scripts/hacs.sh          # repository-local HACS validation
 ./scripts/test-frontend.sh # dependency-free Node card + panel smoke tests
 ```
 
