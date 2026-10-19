@@ -98,13 +98,13 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Decision | Choice |
 |---|---|
 | Release packaging | `hacs.json` (name, `render_readme`, minimum `homeassistant`) plus a HACS-compliant `manifest.json`. Local brand assets ship under `custom_components/holiday_controller/brand/` (`icon.png` 256², `logo.png`/`dark_logo.png` 512×256) so the HACS “brands” check passes without needing a core-brands entry. |
-| Docs | The README stays the quickstart; `docs/routines.md`, `docs/triggers.md`, `docs/fades.md`, `docs/audio.md` are the reference and are cross-linked from the README. `CHANGELOG.md` (Keep a Changelog) records `v0.1.0`. |
+| Docs | The README stays the quickstart; `docs/getting-started.md` is the hands-on walkthrough, and `docs/routines.md`, `docs/triggers.md`, `docs/fades.md`, `docs/audio.md` are the reference — all cross-linked from the README. `CHANGELOG.md` (Keep a Changelog) records `v0.1.0`. |
 | Translations | `strings.json` and `translations/en.json` are kept byte-identical; every `services.yaml` entry has a matching `strings.json` `services` entry (checked) — nothing new to translate for this phase. |
 | HACS validation | The official HACS action validates over the GitHub API, so it cannot run against this GitLab remote. `scripts/hacs.sh` re-uses that same action image's **own** schemas (`HACS_MANIFEST_JSON_SCHEMA`, `INTEGRATION_MANIFEST_JSON_SCHEMA`) for the repository-local checks — `hacs.json`, each `manifest.json`, the `brand/icon.png` asset and the README/info file — and a `hacs` CI job runs it. The API-backed checks (topics, description, license, archived, brands CDN) still run with the official action on a GitHub mirror. |
 | CI | A `hacs` job joins `ruff`/`hassfest`; the `frontend` job now runs every `tests/frontend/*.test.cjs` (previously only the card file), matching `scripts/test-frontend.sh`. |
 | Tests | No new Python suites: the release gate is the full existing suite (coverage floor ≥90%), the frontend suite, ruff, hassfest and the HACS checks, plus an extended dev-instance soak with clean logs. |
 | Tagging | Tagging `v0.1.0` is a manual, user-owned step (the assistant never commits or tags). |
-| Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff (58 files), hassfest (1 integration / 0 invalid) and the HACS checks green; dev-instance soak with no integration errors.** |
+| Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff (59 files), hassfest (1 integration / 0 invalid) and the HACS checks green; dev-instance soak clean — 25 min / 40 iterations / 88 `holiday_controller` calls, 0 integration errors.** |
 
 ### Resolved from the Phase 2 gap list
 
