@@ -6,13 +6,14 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .condition import WEEKDAY_NAMES
-from .const import DOMAIN
+from .const import DATA_ENGINE, DOMAIN, SIGNAL_ROUTINES_UPDATED
 from .coordinator import HolidayControllerCoordinator
 from .models import ActiveWindow
 
@@ -50,6 +51,18 @@ class CurrentHolidaySensor(
             name="Holiday Automation Controller",
         )
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_ROUTINES_UPDATED, self._routines_changed
+            )
+        )
+
+    @callback
+    def _routines_changed(self) -> None:
+        self.async_write_ha_state()
+
     @property
     def native_value(self) -> str | None:
         data = self.coordinator.data or {}
@@ -69,7 +82,25 @@ class CurrentHolidaySensor(
             "holidays_count": len(data.get("holidays", [])),
             "active": occ.is_active if occ else False,
             "in_window": bool(data.get("in_window", False)),
+            "override_mode": data.get("override_mode", "auto"),
+            "forced_holiday_id": data.get("forced_holiday_id"),
+            "master_volume": data.get("master_volume", 1.0),
+            "holidays": [
+                {"id": h.id, "name": h.name}
+                for h in data.get("holidays", [])
+                if h.enabled
+            ],
         }
+        engine = self.hass.data.get(DOMAIN, {}).get(DATA_ENGINE)
+        jobs = engine.sequences.jobs if engine else ()
+        attrs["routines"] = [
+            {
+                "id": r.id,
+                "name": r.name,
+                "busy": any(j.key == f"routine:{r.id}" for j in jobs),
+            }
+            for r in data.get("routines", [])
+        ]
         window = data.get("active_window")
         if window is not None:
             attrs["active_window"] = _format_window(window)

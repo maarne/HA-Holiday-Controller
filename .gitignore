@@ -90,6 +90,7 @@ dist/
 *.db-shm
 *.db-wal
 /www/
+/holiday_audio/
 blueprints/derived/
 
 # ------------------------------------------------------------------

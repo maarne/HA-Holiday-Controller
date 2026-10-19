@@ -5,9 +5,9 @@ holidays, attach **routines** (a choreographed sequence of light/color fades, so
 and delays), and trigger them from anything in HA — motion sensors, buttons, your own
 automations — with holiday/time/weekday gating handled for you.
 
-> **Status:** Phase 3 (triggers v1). Shipped: holiday calendar + sensor, fade engine,
-> sound playback, sequence runner, `run_routine` service, and two blueprints. Audio
-> upload, the dashboard card and integration-owned triggers arrive in later phases.
+> **Status:** Phase 5 (dashboard). Shipped: holiday calendar, fades, sound, routines,
+> blueprints, validated audio library, dashboard card, persistent overrides/master
+> volume, busy sensors, and named palettes. Integration-owned triggers come later.
 
 ## Requirements
 
@@ -32,8 +32,8 @@ automations — with holiday/time/weekday gating handled for you.
 
 ### Blueprints
 
-Blueprints must live in the `automation` folder with a subfolder that matches the
-blueprint author/domain, i.e.:
+Copy the supplied blueprints under HA's `automation` blueprint directory, preserving
+the `holiday_controller` subfolder used by the examples:
 
 ```
 config/blueprints/automation/holiday_controller/motion_to_routine.yaml
@@ -49,8 +49,11 @@ The integration is configured through the UI (**Settings → Devices & Services 
 Integration → Holiday Automation Controller**). A `holiday_controller:` block in
 `configuration.yaml` is also supported: on first start it is imported into a config
 entry and seeds the persistent store. After that the store is the source of truth —
-editing the YAML block later has no effect unless you delete and re-add the entry
-(which re-imports it into an empty store).
+editing the YAML block later has no effect. Removing the entry retains persisted
+configuration too. A clean re-import requires backing up and clearing only
+`.storage/holiday_controller` while HA is stopped, then removing/re-adding the entry;
+leave the separate audio and controls stores intact. Routine editing/re-import UI is
+not implemented yet.
 
 ```yaml
 # configuration.yaml
@@ -132,17 +135,65 @@ Tools, automations, scripts or the dashboard.
 | Service | Required fields | Optional fields |
 |---|---|---|
 | `run_routine` | `routine_id` | `skip_conditions` (bool, default false) |
-| `fade` | `entity_id` | `mode`, `duration`, `curve`, `exponent`, `colors`, `from_brightness`, `to_brightness`, `step_interval`, `transition`, `hold`, `cycles`, `pulse_period`, `rate_acceleration` |
-| `play_sound` | `entity_id`, `asset` | `volume`, `stop_others`, `await`, `content_type` |
+| `fade` | `entity_id` | `palette`, `mode`, `duration`, `curve`, `exponent`, `colors`, `from_brightness`, `to_brightness`, `step_interval`, `transition`, `hold`, `cycles`, `pulse_period`, `rate_acceleration` |
+| `play_sound` | `asset` | `entity_id` (defaults from options), `volume`, `stop_others`, `await`, `content_type` |
 | `stop_sound` | `entity_id` | — |
 | `set_volume` | `entity_id`, `volume_level` | — |
 | `stop` | — | `entity_id` (cancel fades/routines for specific targets) |
+| `upload_audio` | `file_id` (native file picker) | `name`, `tags`, `default_volume` |
+| `import_audio` | `url` | `name`, `tags`, `default_volume` |
+| `update_audio` | `asset_id` | `name`, `tags`, `default_volume` |
+| `delete_audio` | `asset_id` | — |
+| `set_override` | `mode` (`auto`, `force_on`, `force_off`) | `holiday_id` |
+| `set_master_volume` | `volume_level` (0–1 multiplier) | — |
 
 `routine_id` is matched case-insensitively. An unknown id raises a validation error;
 if the routine's conditions fail, the call logs at debug level and returns without
 starting any action (use `skip_conditions: true` to force a run). Audio assets resolve
 to `media-source://holiday_controller/audio/<asset>`; a full URI passed as `asset`
 is used as-is.
+
+## Audio library
+
+1. Open **Developer Tools → Actions**, select **Holiday Automation Controller:
+   Upload audio**, and use the **Audio file** picker. Select an MP3, WAV, Ogg
+   (Vorbis/Opus), FLAC or M4A file, then perform the action. Administrator required.
+2. Browse **Media → Holiday Audio** to find and play it. Upload/import action responses
+   include its `asset.id` and `media_content_id`; use either the id or that full URI
+   in `play_sound.asset` or a routine step.
+3. Use `update_audio` to rename, retag, or set default volume; use `delete_audio` to
+   remove it. Renaming keeps its id stable; deletion does not rewrite your routines.
+
+**HA API limitation:** the Media panel's native Upload/Delete buttons are only for
+“My media”, not custom media sources. Holiday Audio therefore uses HA's native file
+picker in Actions, not an Upload button in the Media panel. No separate UI or server
+is needed. In YAML, `file_id` is the temporary handle returned by HA's
+`POST /api/file_upload`, not a filesystem path; handles are single-use.
+
+```yaml
+action: holiday_controller.import_audio
+data:
+  url: "https://example.com/sounds/thunder.wav"  # replace with a real direct URL
+  name: Thunder
+  tags: [halloween, outdoors]
+  default_volume: 0.6
+response_variable: imported
+```
+
+Imports allow public HTTP(S) URLs on port 80/443 only: no redirects, credentials,
+private-network addresses or localhost. The file extension must match the actual
+audio format; renaming a non-audio file to `.mp3` will not work. The maximum size is
+20 MiB by default (**Settings → Devices & services → Holiday Automation Controller →
+Configure**, 1–100 MiB). Downloads also have a 30-second deadline.
+
+Duplicate content reuses the existing asset, including its name/tags/default volume.
+Explicit `play_sound.volume` wins over the asset's default; otherwise catalog sounds
+use their saved default (initially 0.8). External URIs retain the player's volume.
+
+Files are private under `config/holiday_audio/`; metadata is stored in
+`.storage/holiday_controller_audio`. Back up both. HA serves playback using authenticated
+or time-limited signed URLs, **not** a public `/local/` directory. Removing the integration
+retains this library so re-adding it does not erase uploads.
 
 ### Fade modes and curves
 
@@ -155,13 +206,21 @@ is used as-is.
 
 ## The current-holiday sensor
 
-The integration creates one sensor, `sensor.holiday_automation_controller_current_holiday`.
+The main sensor is `sensor.holiday_automation_controller_current_holiday`.
 
 - **State:** the active holiday name, `upcoming:<name>` when one is within a week, or
   `none`.
 - **Attributes:** `active`, `in_window` (is the holiday's window open *now*),
   `active_window` (e.g. `"fri,sat 17:00-22:00"`), `holiday_id`, `name`, `start_date`,
   `end_date`, `days_until`, `days_since`, `holidays_count`.
+- **Dashboard attributes:** `override_mode`, `forced_holiday_id`, `master_volume`,
+  enabled `holidays` and `routines` (including immediate `busy` state).
+
+Native controls are also available without the custom card:
+- `select.holiday_automation_controller_override` — Auto / force on / force off.
+- `number.holiday_automation_controller_master_volume` — 0–100%.
+- A `binary_sensor` per routine, with its `routine_id` attribute, shows whether a
+  job is queued/running. Busy changes are event-driven, not delayed by the calendar tick.
 
 Trigger your own automations off it, for example:
 
@@ -180,8 +239,8 @@ automation:
 
 ## Blueprints
 
-Both blueprints run `holiday_controller.run_routine`; gating belongs on the routine's
-own `condition` list.
+The motion blueprint calls `holiday_controller.run_routine`; its routine's own
+`condition` list supplies gating. The window blueprint wraps any actions with a gate.
 
 ### Motion → routine
 
@@ -233,11 +292,83 @@ always true.
 > `inputs:` is rejected by Home Assistant with
 > `not a valid option, did you mean 'input'?`.
 
+## Dashboard card
+
+The integration serves its card from HA itself; no npm install or external CDN is needed.
+
+1. In **Settings → Dashboards → Resources**, add
+   `/holiday_controller/holiday-card.js?v=1` as a **JavaScript module**.
+   Resources may be under the top-right menu; enable Advanced mode in your profile
+   if that menu is not visible. Refresh the browser after adding/updating the resource.
+2. Edit a dashboard → Add card → **Holiday Controller**, or use:
+
+```yaml
+type: custom:holiday-card
+entity: sensor.holiday_automation_controller_current_holiday  # optional; auto-discovered
+title: Holiday Controller                                   # optional
+```
+
+The card includes current/upcoming holiday and countdown, window status, routine
+buttons (with live busy indicators), a holiday picker, three-way override, master
+volume slider, stop button, and links to HA's audio browser/Actions tool. A simple
+visual card editor configures its title and sensor. The integration does **not**
+automatically modify your dashboard or resources.
+
+### Manual overrides
+
+- **Auto:** follows the normal date/window rules.
+- **Force on:** selects an enabled holiday even outside its date and own window.
+  If `holiday_id` is omitted, reuse the previous selection, then the current holiday,
+  then the first enabled holiday. Explicit routine `time_window`, `weekdays`, and
+  `light_level` checks still apply. Force on does **not** start a routine automatically.
+- **Force off:** cancels controller sequences/fades and stops its managed audio;
+  turns off light targets claimed by controller runs/fades in this HA session.
+  Blocks new routines, fades and sounds, **including** `skip_conditions: true`.
+  It does not turn off every light or stop unrelated media players.
+
+Overrides and master volume persist across restart/reload in
+`.storage/holiday_controller_controls` (include it in backups).
+
+### Master volume and defaults
+
+The master number/card slider uses percent; `set_master_volume.volume_level` uses
+0–1. It **multiplies** explicit/asset volume: an asset at 0.8 with master 50% plays
+at 0.4. Changes update controller-managed players without compounding previous
+multipliers. For external/legacy sounds with no base volume, the existing player
+volume is the baseline when available (otherwise 1); master 100% leaves a newly
+started external sound's volume unchanged.
+
+Configure **Default sound players** in the integration's options. They are used when
+`play_sound` or a routine's sound step omits targets. Explicit targets always win.
+The existing low-level `set_volume` service still sets an absolute player volume.
+Saving options reloads the entry: active light jobs are cancelled and managed audio
+is stopped so playback is not left behind without its ownership/volume baseline.
+
+### Palettes
+
+Define global named palettes alongside `holidays` and `routines`:
+
+```yaml
+holiday_controller:
+  palettes:
+    - id: spooky
+      name: Spooky
+      colors: ["#ff6600", "#800080"]
+      default: true
+  holidays:
+    - name: Halloween
+      date: "10-31"
+      palette: spooky           # or an inline override: [red, orange]
+```
+
+For fades, precedence is: explicit `colors` → explicit `palette` id → current
+holiday's inline palette/reference → first global `default: true` palette → the
+normal brightness-only fade. Example: `fade: {entity_id: light.porch, palette: spooky}`.
+Named colors such as `orange` remain built-in color names, not palette labels.
+Palette choices and default player targets are snapshotted before a routine starts.
+
 ## Limitations (v0.1)
 
-- Palettes are parsed and persisted but named-color lookup inside fades is not wired
-  yet — use hex names (e.g. `"#ff6600"`) or HA color names.
-- No `routine.busy` sensor yet (the overlap policy is enforced internally).
 - The coordinator refreshes every 60 s; window boundaries are not event-driven yet.
 - Triggers are driven by blueprints/automations; the integration does not subscribe to
   entity state changes itself (planned).
@@ -252,6 +383,7 @@ docker compose -f docker-compose.dev.yml up -d
 ./scripts/lint.sh          # ruff check + format
 ./scripts/test.sh          # pytest + coverage floor 90%
 ./scripts/hassfest.sh      # official hassfest validation
+./scripts/test-frontend.sh # dependency-free Node card smoke tests
 ```
 
 See `PLAN.md` for the design, phase roadmap and testing strategy.

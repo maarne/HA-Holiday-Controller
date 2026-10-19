@@ -70,6 +70,7 @@ class ConditionContext:
     now: datetime
     holidays: list[Holiday] = field(default_factory=list)
     occurrence: HolidayOccurrence | None = None
+    force_holiday: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +286,8 @@ def _eval_holiday(params: dict[str, Any], context: ConditionContext) -> bool:
     name = params["name"]
     if name is not None and name not in (occ.name.lower(), occ.holiday_id.lower()):
         return False
+    if context.force_holiday:
+        return True
     # A holiday's active window (when configured) gates `holiday:` too:
     # a holiday with 17:00-22:00 is only "active" during those hours.
     holiday = next((h for h in context.holidays if h.id == occ.holiday_id), None)

@@ -21,10 +21,14 @@
         "title": "Holiday Automation Controller options",
         "description": "Global behavior of the controller.",
         "data": {
-          "fade_step_interval": "Fade step interval (seconds)"
+          "fade_step_interval": "Fade step interval (seconds)",
+          "audio_max_size_mb": "Maximum audio file size (MiB)",
+          "default_media_players": "Default sound players"
         },
         "data_description": {
-          "fade_step_interval": "Time between light updates while a fade runs. Lower is smoother but busier for the radio; 0.15–0.3 s works for most bulbs."
+          "fade_step_interval": "Time between light updates while a fade runs. Lower is smoother but busier for the radio; 0.15–0.3 s works for most bulbs.",
+          "audio_max_size_mb": "Limit for each validated upload or URL import (1–100 MiB; default 20).",
+          "default_media_players": "Used when a play_sound action or routine step omits its players. Explicit targets always win."
         }
       }
     },
@@ -33,6 +37,58 @@
     }
   },
   "services": {
+    "set_override": {
+      "name": "Set holiday override",
+      "description": "Auto follows the calendar; force on bypasses the selected holiday's date/window; force off stops controller actions and blocks new runs. Explicit routine time/lux conditions still apply.",
+      "fields": {
+        "mode": {"name": "Mode", "description": "Auto, force on, or force off. Persists across restarts."},
+        "holiday_id": {"name": "Holiday ID", "description": "Enabled holiday to force on. If omitted, reuse the previous selection or choose the current/first enabled holiday."}
+      }
+    },
+    "set_master_volume": {
+      "name": "Set master volume",
+      "description": "Scale controller sound volumes and update its managed players. Persists across restarts.",
+      "fields": {
+        "volume_level": {"name": "Master multiplier", "description": "0 is muted; 1 is full requested volume. Applied after explicit or audio-asset volume."}
+      }
+    },
+    "upload_audio": {
+      "name": "Upload audio",
+      "description": "Add a validated audio file using Home Assistant's file picker. Administrator only. Returns the asset and its media source ID.",
+      "fields": {
+        "file_id": {"name": "Audio file", "description": "Choose an MP3, WAV, Ogg, FLAC or M4A file."},
+        "name": {"name": "Name", "description": "Display name (defaults to the filename)."},
+        "tags": {"name": "Tags", "description": "List of tags for this asset."},
+        "default_volume": {"name": "Default volume", "description": "Playback volume when no explicit volume is given (0–1; default 0.8)."}
+      }
+    },
+    "import_audio": {
+      "name": "Import audio from URL",
+      "description": "Download and validate audio from a public HTTP(S) URL. Private addresses and redirects are blocked. Administrator only.",
+      "fields": {
+        "url": {"name": "URL", "description": "Direct public HTTP(S) audio URL (port 80/443)."},
+        "name": {"name": "Name", "description": "Display name (defaults to the URL filename)."},
+        "tags": {"name": "Tags", "description": "List of tags for this asset."},
+        "default_volume": {"name": "Default volume", "description": "Playback volume when no explicit volume is given (0–1; default 0.8)."}
+      }
+    },
+    "update_audio": {
+      "name": "Update audio metadata",
+      "description": "Rename or retag an audio asset, or change its default volume. Its ID stays unchanged. Administrator only.",
+      "fields": {
+        "asset_id": {"name": "Asset ID", "description": "ID returned by the upload/import action."},
+        "name": {"name": "Name", "description": "New display name."},
+        "tags": {"name": "Tags", "description": "Replacement list of tags."},
+        "default_volume": {"name": "Default volume", "description": "Playback volume when no explicit volume is given (0–1)."}
+      }
+    },
+    "delete_audio": {
+      "name": "Delete audio",
+      "description": "Permanently remove an audio asset and its file. Routines referencing it must be updated separately. Administrator only.",
+      "fields": {
+        "asset_id": {"name": "Asset ID", "description": "ID of the audio asset to delete."}
+      }
+    },
     "fade": {
       "name": "Run a light fade",
       "description": "Fades one or more lights through brightness and colors, e.g. a slow spooky ramp-up or a fast strobe. A new fade on the same lights cancels the running one.",
@@ -60,6 +116,10 @@
         "colors": {
           "name": "Colors",
           "description": "Color stops to interpolate through, e.g. [black, \"#ff6600\", \"#800080\"]. Supports names and hex."
+        },
+        "palette": {
+          "name": "Palette ID",
+          "description": "Named global palette. Explicit colors take precedence; otherwise the current holiday's palette or the global default is used."
         },
         "from_brightness": {
           "name": "From brightness",
@@ -101,7 +161,7 @@
       "fields": {
         "entity_id": {
           "name": "Media players",
-          "description": "The media players that should play the sound."
+          "description": "The media players that should play the sound. Omit to use the configured default players."
         },
         "asset": {
           "name": "Asset",

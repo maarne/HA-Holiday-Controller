@@ -42,3 +42,9 @@ test:
       --cov=custom_components.holiday_controller
       --cov-report=term-missing
       --cov-fail-under=90
+
+frontend:
+  stage: test
+  image: node:24-alpine
+  script:
+    - node --test tests/frontend/holiday-card.test.cjs

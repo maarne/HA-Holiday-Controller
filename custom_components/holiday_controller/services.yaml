@@ -48,6 +48,9 @@ fade:
       example: '["black", "#ff6600", "#800080"]'
       selector:
         object:
+    palette:
+      selector:
+        text:
     from_brightness:
       selector:
         number:
@@ -111,7 +114,6 @@ fade:
 play_sound:
   fields:
     entity_id:
-      required: true
       example: media_player.kitchen_speaker
       selector:
         entity:
@@ -185,3 +187,93 @@ run_routine:
       default: false
       selector:
         boolean:
+
+upload_audio:
+  fields:
+    file_id:
+      required: true
+      selector:
+        file:
+          accept: ".mp3,.wav,.ogg,.flac,.m4a"
+    name:
+      selector:
+        text:
+    tags:
+      selector:
+        object:
+    default_volume:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+
+import_audio:
+  fields:
+    url:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    tags:
+      selector:
+        object:
+    default_volume:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+
+update_audio:
+  fields:
+    asset_id:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    tags:
+      selector:
+        object:
+    default_volume:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+
+delete_audio:
+  fields:
+    asset_id:
+      required: true
+      selector:
+        text:
+
+set_override:
+  fields:
+    mode:
+      required: true
+      selector:
+        select:
+          options:
+            - auto
+            - force_on
+            - force_off
+    holiday_id:
+      selector:
+        text:
+
+set_master_volume:
+  fields:
+    volume_level:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider

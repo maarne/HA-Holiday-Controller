@@ -12,11 +12,15 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_AUDIO_MAX_SIZE_MB,
+    CONF_DEFAULT_MEDIA_PLAYERS,
     CONF_FADE_STEP_INTERVAL,
     CONF_IMPORTED,
+    DEFAULT_AUDIO_MAX_SIZE_MB,
     DEFAULT_FADE_STEP_INTERVAL,
     DOMAIN,
     ENTRY_TITLE,
@@ -84,7 +88,23 @@ class HolidayControllerOptionsFlow(OptionsFlow):
                             min=MIN_FADE_STEP_INTERVAL,
                             max=MAX_FADE_STEP_INTERVAL,
                         ),
-                    )
+                    ),
+                    vol.Required(
+                        CONF_AUDIO_MAX_SIZE_MB,
+                        default=self.config_entry.options.get(
+                            CONF_AUDIO_MAX_SIZE_MB, DEFAULT_AUDIO_MAX_SIZE_MB
+                        ),
+                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+                    vol.Optional(
+                        CONF_DEFAULT_MEDIA_PLAYERS,
+                        default=self.config_entry.options.get(
+                            CONF_DEFAULT_MEDIA_PLAYERS, []
+                        ),
+                    ): selector.EntitySelector(
+                        selector.EntitySelectorConfig(
+                            domain="media_player", multiple=True
+                        )
+                    ),
                 }
             ),
         )

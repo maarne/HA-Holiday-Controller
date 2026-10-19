@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
-from ..const import DOMAIN, SOUND_START_GRACE, SOUND_STOP_TIMEOUT
+from ..const import DATA_AUDIO, DOMAIN, SOUND_START_GRACE, SOUND_STOP_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +53,10 @@ class SoundPlayer:
         self.start_grace = start_grace
         self.stop_timeout = stop_timeout
         self._jobs: list[SoundJob] = []
+        self.master_volume = 1.0
+        self.enabled = True
+        self.default_players: list[str] = []
+        self._managed_volumes: dict[str, float | None] = {}
 
     @property
     def jobs(self) -> tuple[SoundJob, ...]:
@@ -70,7 +76,33 @@ class SoundPlayer:
         """Play a sound. Blocks only when await_playback is set."""
         if not players:
             raise ValueError("No media players provided")
+        if not self.enabled:
+            raise HomeAssistantError("Controller is forced off")
         uri = resolve_uri(asset)
+        if volume is None and (
+            catalog := self.hass.data.get(DOMAIN, {}).get(DATA_AUDIO)
+        ):
+            asset_id = uri.removeprefix(MEDIA_SOURCE_PREFIX)
+            # External/legacy URIs retain the player's volume.
+            with suppress(ValueError):
+                volume = catalog.get(asset_id).default_volume
+
+        base_volume = volume
+        bases = {}
+        for player in players:
+            current = self.hass.states.get(player)
+            level = current.attributes.get("volume_level") if current else None
+            if player in self._managed_volumes:
+                level = self._managed_volumes[player]
+            bases[player] = (
+                base_volume
+                if base_volume is not None
+                else level
+                if isinstance(level, (int, float)) and 0 <= level <= 1
+                else None
+            )
+        if volume is not None:
+            volume *= self.master_volume
 
         if stop_others:
             await self._async_stop_others(players)
@@ -82,7 +114,15 @@ class SoundPlayer:
                 {"entity_id": players, "volume_level": volume},
                 blocking=True,
             )
+        elif self.master_volume != 1:
+            for player, base in bases.items():
+                await self.async_set_volume(
+                    [player], (base if base is not None else 1.0) * self.master_volume
+                )
 
+        if not self.enabled:
+            raise HomeAssistantError("Controller is forced off")
+        self._managed_volumes.update(bases)
         await self.hass.services.async_call(
             "media_player",
             "play_media",
@@ -93,6 +133,10 @@ class SoundPlayer:
             },
             blocking=True,
         )
+
+        if not self.enabled:
+            await self.async_stop(players)
+            raise HomeAssistantError("Controller was forced off during playback start")
 
         job = SoundJob(players=players, uri=uri)
         if await_playback:
@@ -109,6 +153,20 @@ class SoundPlayer:
             {"entity_id": players},
             blocking=True,
         )
+        for player in players:
+            self._managed_volumes.pop(player, None)
+
+    async def async_stop_managed(self) -> None:
+        """Stop only players previously started through this controller."""
+        if self._managed_volumes:
+            await self.async_stop(list(self._managed_volumes))
+
+    async def async_apply_master_volume(self) -> None:
+        """Apply a live master change without compounding prior multipliers."""
+        for player, base in tuple(self._managed_volumes.items()):
+            await self.async_set_volume(
+                [player], (1.0 if base is None else base) * self.master_volume
+            )
 
     async def async_set_volume(self, players: list[str], volume: float) -> None:
         """Set the volume on the given players."""

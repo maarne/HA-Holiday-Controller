@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Coroutine
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_VERSION
+
+
+async def async_finish_transaction[T](operation: Coroutine[Any, Any, T]) -> T:
+    """Join a file/control transaction before propagating caller cancellation.
+
+    Executor writes cannot be cancelled. Releasing a lock mid-commit can race a
+    reload or leave persisted overrides different from the running safety gate.
+    """
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 class HolidayStore:

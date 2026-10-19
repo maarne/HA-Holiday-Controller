@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -29,9 +30,36 @@ class ActionEngine:
         self.fades = FadeEngine(hass, default_interval, sleep_fn=sleep_fn)
         self.sound = SoundPlayer(hass)
         self.sequences = SequenceRunner(hass, self.fades, self.sound, sleep_fn=sleep_fn)
+        self.managed_lights: set[str] = set()
+
+    async def async_force_off(self) -> None:
+        """Cancel/settle controller work, then turn off its lights and players."""
+        tasks = [j.task for j in (*self.sequences.jobs, *self.fades.jobs) if j.task]
+        self.sequences.cancel(reason="force_off")
+        self.fades.cancel(reason="force_off")
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await self.sound.async_shutdown()
+        try:
+            await self.sound.async_stop_managed()
+        finally:
+            if self.managed_lights:
+                await self.hass.services.async_call(
+                    "light",
+                    "turn_off",
+                    {"entity_id": sorted(self.managed_lights)},
+                    blocking=True,
+                )
+                self.managed_lights.clear()
 
     async def async_shutdown(self) -> None:
         """Cancel all running work and wait for the tasks to finish."""
+        self.sound.enabled = False
         await self.sequences.async_shutdown()
         await self.sound.async_shutdown()
-        await self.fades.async_shutdown()
+        try:
+            # Reload must not leave playback orphaned from its ownership/volume
+            # baselines. Options changes already cancel in-flight light jobs.
+            await self.sound.async_stop_managed()
+        finally:
+            await self.fades.async_shutdown()

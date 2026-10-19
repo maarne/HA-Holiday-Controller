@@ -52,6 +52,34 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Time condition semantics | Wraps midnight; `after == before` means *always true* (chosen neutral default); an empty `weekday: []` passes the schema but fails at runtime → default **all 7**. |
 | Sun tokens in windows | `sunrise`/`sunset` in a holiday window raise `ValueError`; the caller logs a warning and keeps the holiday with **no** window (the rest of the holiday still works). |
 
+### Phase 4 decisions
+
+| Decision | Choice |
+|---|---|
+| Upload UI | Native HA **Actions file selector**, not an invented custom-source Media upload hook; Media panel handles browse/playback (API findings in §3.3). |
+| Storage | Private `config/holiday_audio/` plus independent `.storage/holiday_controller_audio`; authenticated/signed playback, not public `www`. |
+| Validation | Actual container + duration via HA-provided `mutagen`; 20 MiB default cap (options 1–100); full SHA-256 dedup, stable ids, no conversion/transcoding. |
+| Management | Admin-only `upload_audio`, `import_audio`, `update_audio`, `delete_audio`; optional response data. Renames preserve ids. |
+| URL imports | Public HTTP(S) only, no redirects, 30 s deadline, size-bounded streaming, connector-time DNS filtering. |
+| Lifecycle | Serialize and finish catalog transactions before propagating cancellation; unload joins active writes and rejects late imports before a reload can open a new catalog. |
+| Dependencies | Explicit `file_upload`, `http`, `light`, `media_player`, `media_source`. `mutagen` is HA-provided (hassfest rejects listing it in custom manifest requirements). |
+| Phase gate | 281 tests, 96.49% coverage; ruff check/format and hassfest green. Live native file-picker upload, restart persistence, Media browse/signed playback, default volume, delete/404 and private-URL rejection verified. |
+
+### Phase 5 decisions
+
+| Decision | Choice |
+|---|---|
+| Override | Native three-way **select** (`auto` / `force_on` / `force_off`), not an ambiguous two-state switch; `set_override` optionally selects an enabled holiday. Force on bypasses that holiday's date/own window, but explicit routine time/lux/weekday gates remain. |
+| Force-off safety | Persist state, block new routine/fade/sound starts (including `skip_conditions`), cancel/join running work, stop managed audio, turn off controller-claimed lights for this session. No blanket all-light/all-player shutdown. |
+| Master volume | Persistent 0–100% number plus `set_master_volume` (0–1 multiplier). Scales explicit/asset volume, updates managed players from unscaled baselines, does not compound repeated changes. External sounds use existing player volume if available. |
+| Controls store | Independent `.storage/holiday_controller_controls`; complete commits/effects before propagating cancellation; join controls before entry reload. Audio and holiday/routine stores remain separate. |
+| Options | Add default media-player targets. Resolve missing sound targets before overlap checks; explicit targets win. Existing fade interval/audio size settings remain. |
+| Palettes | Parse global palettes and holiday references/inline overrides. Fade precedence: explicit colors → explicit palette id → holiday palette → first global default → brightness only. Snapshot choices per run; built-in color names are unchanged. |
+| Busy state | Event-driven per-routine running binary sensor, plus routine/busy attributes on the main sensor for the card; pending jobs count as busy. |
+| Dashboard | Dependency-free `custom:holiday-card` with visual title/entity editor, native HA styling, responsive layout, safe text rendering and no polling. Served at `/holiday_controller/holiday-card.js`; users register the module resource (we never rewrite their dashboards). |
+| Tests | Python unit/service suites, dependency-free Node card smoke tests (`scripts/test-frontend.sh`, CI job), and live HA Lovelace/editor/override/volume checks. |
+| Phase gate | **304 Python tests, 97.02% coverage; 10 frontend tests; ruff check/format and hassfest green.** Live card/editor, busy updates, cancellation, restart persistence, master multiplication and options/default targets verified. |
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user
@@ -62,15 +90,16 @@ All triggers, actions, fades, audio, and UI live inside HA.
 
 ### Known gaps (Phase 3, deferred by design)
 
-- **Palettes are accepted but not yet resolved**: `palettes` is parsed/persisted, but
-  named-color lookup inside fades/steps is still Phase 5 work.
-- **`routine.busy` sensor** is not exposed yet (overlap policy is enforced internally
-  by the sequence runner; the sensor lands with the dashboard phase).
+- ~~**Palettes are accepted but not yet resolved**~~ — resolved in Phase 5 with
+  named global palette ids and holiday inline/reference overrides.
+- ~~**`routine.busy` sensor** not exposed~~ — resolved in Phase 5 with per-routine
+  binary sensors and event-driven dashboard attributes.
 - **Window-boundary refresh**: the coordinator ticks every 60 s; event-driven refresh at
   window start/end is still Phase 6.
 - **Trigger subscription** (integration-owned listeners, no automation) is Phase 6.
 - **YAML re-import**: editing `holiday_controller:` YAML after the entry exists is
-  ignored (single instance). Deleting the entry re-imports and re-seeds an empty store.
+  ignored (single instance). Entry removal retains data: re-seeding requires an empty
+  holiday/routine store too (back up first; clear only that store with HA stopped).
 
 ---
 
@@ -86,7 +115,8 @@ inside the allowed window".
 - Motion (and any HA entity) as a trigger for holiday routines.
 - Actions: light on/off, brightness, **multi-color fades** (in / out / accelerating),
   **sound playback** from user-uploaded audio.
-- Audio upload through HA's built-in Media panel (no custom backend needed).
+- Audio upload through HA's native Actions file picker, with Media-panel browsing
+  (HA's custom-source API limitation is recorded in §3.3).
 - Holiday calendar with fixed and floating dates, active windows (e.g. 17:00–22:00).
 - Configured from the HA UI where possible; YAML import for power users.
 
@@ -200,17 +230,37 @@ Shared condition evaluator: `holiday_active`, `time_window`, `weekdays`,
   routines can't fight over the same lights (configurable overlap policy:
   `queue` | `interrupt` | `skip`).
 
-### 3.3 Audio upload
-- Custom **media source** `media-source://holiday_controller/` registered with
-  `async_register_media_source`. HA's Media panel then shows a "Holiday Audio"
-  folder **with a native Upload button** — zero custom upload UI needed.
-- Storage: `config/www/holiday_audio/<slug>-<hash>.<ext>`; catalog (id, name, tags,
-  duration, default volume, sha256) in `.storage/holiday_controller/audio.json`.
-- Validation: allow `mp3, wav, ogg, flac, m4a`; configurable size cap (default 20 MB);
-  dedupe by hash; safe filename slugs; `audio/*` sniff check on first bytes.
-- Extras: `holiday_controller.import_audio` service (fetch from URL), rename/delete
-  via media source `delete_media` (HA media source API supports browse/delete; upload
-  via `media_source` upload flow).
+### 3.3 Audio upload (Phase 4)
+- **Verified HA 2026.10 API correction:** custom sources are discovered through
+  `media_source.py: async_get_media_source(hass)` (there is no
+  `async_register_media_source`). The generic `MediaSource` supports browse/resolve,
+  not upload/delete. HA's native Media-panel Upload/Delete controls only support its
+  local `media_source` domain. We do not patch HA or pretend those hooks exist.
+- **Native upload UI:** Developer Tools → Actions → `holiday_controller.upload_audio`
+  uses HA's `file` selector and `/api/file_upload`, then consumes the temporary handle
+  through `process_uploaded_file` in the executor. No custom server or frontend.
+  The Media panel exposes **Holiday Audio** for browsing and playback, but has no
+  custom-source Upload/Delete button. Revisit a Media-panel shortcut in Phase 5.
+- **Private storage:** `config/holiday_audio/<slug>-<hash>.<ext>` (not public `www`);
+  catalog in `.storage/holiday_controller_audio`. Metadata includes id, name, tags,
+  duration, default volume and full SHA-256. Stable ids survive renames.
+- **Validation:** MP3/WAV/Ogg (Vorbis/Opus)/FLAC/M4A, extension matched against the
+  actual parsed container and a positive duration (HA's built-in `mutagen`). Size cap defaults
+  to 20 MiB, configurable in options (1–100 MiB); bounded reads/downloads. Filesystem
+  and decoder work use HA's executor; hashed filenames and catalog-id lookups prevent
+  traversal. Repeated content deduplicates by full SHA-256 without overwriting metadata.
+- **Admin actions:** `upload_audio`, `import_audio` (public URL), `update_audio`
+  (name/tags/default volume), `delete_audio`. Optional action responses return metadata
+  and the `media-source://holiday_controller/audio/<id>` URI. Playback uses an
+  authenticated HA file view (signed URLs for players; supports ranges/HEAD).
+- **URL safety:** HTTP(S), port 80/443, no embedded credentials, no redirects, no
+  private/loopback/link-local/multicast destinations; DNS results checked by the actual
+  connector resolver (prevents rebinding). 30-second timeout, bounded stream, no cookies
+  or proxy environment. Content type headers are never trusted as validation.
+- **Consistency:** audio catalog is separate from holiday/routine storage; serialized
+  mutations + atomic file replacement and Store saves; failed catalog writes preserve
+  previous metadata. Delete removes the catalog entry before removing the private file
+  (a failed unlink logs an inaccessible orphan). Integration removal retains the library.
 
 ### 3.4 Holiday calendar
 - Date rules: fixed (`10-31`), nth-weekday (`11 fourth-thu`), relative (`12-25 to 01-01`
@@ -222,9 +272,9 @@ Shared condition evaluator: `holiday_active`, `time_window`, `weekdays`,
 
 ### 3.5 UI (inside HA only)
 - **Config/options flow** (Settings → Devices & Services) for the basics.
-- **Lovelace card** `holiday-card`: current holiday, countdown, routine buttons,
-  master volume, override switch (force on / force off / auto).
-- **Routine editor**: phase 3 ships a custom panel (JS module served from the
+- **Lovelace card** `holiday-card` (Phase 5): current holiday, countdown, routine buttons,
+  master volume, three-way override (force on / force off / auto), audio links.
+- **Routine editor**: phase 6 may ship a custom panel (JS module served from the
   integration, panel registered the same way `panel_custom` does) for building
   routines visually; YAML remains fully supported.
 
@@ -246,8 +296,14 @@ test-project/
 │   ├── parsers.py             # stored/YAML dicts → Holiday/Routine/DateRule
 │   ├── store.py               # .storage persistence
 │   ├── condition.py           # condition evaluator (shared by both trigger paths)
-│   ├── media_source.py        # browse/upload/delete audio
+│   ├── media_source.py        # lazy HA browse/resolve + authenticated file view
+│   ├── audio.py               # private files, validation and persistent catalog
+│   ├── audio_download.py      # bounded public-URL fetch with SSRF protection
+│   ├── audio_services.py      # admin-only file-selector upload/import/update/delete
 │   ├── sensor.py              # current-holiday sensor (state + attributes)
+│   ├── select.py · number.py  # persistent override + master volume controls
+│   ├── binary_sensor.py       # per-routine busy state via dispatcher
+│   ├── palettes.py            # validation and per-run color/default-target snapshot
 │   ├── actions/
 │   │   ├── lights.py          # color utils + light calls
 │   │   ├── fades.py           # fade engine (curves, multi-color, accel)
@@ -256,7 +312,7 @@ test-project/
 │   ├── triggers/              # phase 6: built-in listeners
 │   ├── services.yaml
 │   ├── strings.json · translations/en.json
-│   └── panel/                 # phase 5/6: holiday-card.js, routine-editor.js
+│   └── panel/holiday-card.js   # phase 5 card + visual card-config editor
 ├── blueprints/automation/holiday_controller/
 │   ├── motion_to_routine.yaml
 │   └── holiday_window_condition.yaml
@@ -349,13 +405,15 @@ cleaned up.
   sound + slow-then-fast ramp; re-trigger mid-fade → clean abort; override "force off"
   wins over a running routine.
 
-### 6.4 CI — `.gitlab-ci.yml` (3 fast jobs on every push)
+### 6.4 CI — `.gitlab-ci.yml` (4 jobs on every push)
 
 1. **ruff** — lint + format
 2. **hassfest** — `ghcr.io/home-assistant/hassfest` validates manifest, services.yaml,
    translations
 3. **pytest --cov** — coverage floor ≥90% on pure logic (`calendar.py`, `fades.py`,
-   `condition.py`)
+    `condition.py`)
+4. **frontend** — Node built-in tests for card rendering, API calls, disabled/error
+   states, busy indicators, safe text rendering and visual editor events (no npm deps).
 
 File ships in Phase 0; **enable the GitLab runner later** — tests also run fully
 local (`pytest`, `ruff`, hassfest via docker).
@@ -370,7 +428,7 @@ HACS validation added at `v0.1.0` release.
 | 1 | Calendar suite passes incl. DST/year-rollover |
 | 2 | Curve math + frame-count + cancellation tests; visual check on demo lights |
 | 3 | Condition truth table; blueprints instantiate through HA's automation component (hassfest has no blueprint check) **and** load live on the dev instance |
-| 4 | Upload validation suite; real upload via Media panel on dev instance |
+| 4 | Upload validation + permissions + persistence suites; real native file-picker upload on dev instance, then Media-panel browse/playback (generic custom-source upload is not supported by HA) |
 | 5–6 | Card smoke tests + manual QA checklist |
 | 7 | Full suite + evening soak, logs clean |
 

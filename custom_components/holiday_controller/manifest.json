@@ -3,7 +3,7 @@
   "name": "Holiday Automation Controller",
   "codeowners": [],
   "config_flow": true,
-  "dependencies": ["light", "media_player"],
+  "dependencies": ["file_upload", "http", "light", "media_player", "media_source"],
   "documentation": "https://gitlab.arnefam.com/arnefam/home-assistant-holidays",
   "integration_type": "service",
   "iot_class": "local_push",

@@ -3,22 +3,31 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import voluptuous as vol
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 
 from .actions import ActionEngine
+from .audio import AudioCatalog
+from .audio_services import async_setup_audio_services
 from .const import (
+    CONF_AUDIO_MAX_SIZE_MB,
+    CONF_DEFAULT_MEDIA_PLAYERS,
     CONF_FADE_STEP_INTERVAL,
     CONF_IMPORTED,
+    DATA_AUDIO,
     DATA_COORDINATOR,
     DATA_ENGINE,
+    DEFAULT_AUDIO_MAX_SIZE_MB,
     DEFAULT_FADE_STEP_INTERVAL,
     DOMAIN,
 )
 from .coordinator import HolidayControllerCoordinator
+from .media_source import AudioFileView
 from .services import async_setup_actions
 from .store import HolidayStore
 
@@ -49,6 +58,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Services are registered even without an entry (calls then raise
     # "not loaded"), so the domain is always usable from Developer Tools.
     async_setup_actions(hass)
+    async_setup_audio_services(hass)
+    hass.http.register_view(AudioFileView(hass))
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                "/holiday_controller/holiday-card.js",
+                str(Path(__file__).parent / "panel" / "holiday-card.js"),
+                cache_headers=False,
+            )
+        ]
+    )
 
     conf = config.get(DOMAIN)
     if conf is None:
@@ -81,6 +101,7 @@ async def async_setup_entry(
         await store.async_save(dict(imported))
 
     coordinator = HolidayControllerCoordinator(hass, entry, store)
+    await coordinator.async_load_controls()
 
     await coordinator.async_config_entry_first_refresh()
 
@@ -88,14 +109,30 @@ async def async_setup_entry(
         entry.options.get(CONF_FADE_STEP_INTERVAL, DEFAULT_FADE_STEP_INTERVAL)
     )
     engine = ActionEngine(hass, default_interval=default_interval)
+    engine.sound.master_volume = coordinator.master_volume
+    engine.sound.enabled = coordinator.override_mode != "force_off"
+    engine.sound.default_players = list(
+        entry.options.get(CONF_DEFAULT_MEDIA_PLAYERS, [])
+    )
+
+    audio = AudioCatalog(
+        hass,
+        int(entry.options.get(CONF_AUDIO_MAX_SIZE_MB, DEFAULT_AUDIO_MAX_SIZE_MB))
+        * 1024
+        * 1024,
+    )
+    await audio.async_load()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     hass.data[DOMAIN][DATA_COORDINATOR] = coordinator
     hass.data[DOMAIN][DATA_ENGINE] = engine
+    hass.data[DOMAIN][DATA_AUDIO] = audio
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     # Forward platform setup (sensor)
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+    await hass.config_entries.async_forward_entry_setups(
+        entry, ["sensor", "select", "number", "binary_sensor"]
+    )
 
     return True
 
@@ -112,11 +149,16 @@ async def async_unload_entry(
         await engine.async_shutdown()
 
     data.pop(DATA_COORDINATOR, None)
+    audio: AudioCatalog | None = data.pop(DATA_AUDIO, None)
+    if audio is not None:
+        await audio.async_shutdown()
     coordinator: HolidayControllerCoordinator | None = data.pop(entry.entry_id, None)
     if coordinator is not None:
         await coordinator.async_shutdown()
 
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, ["sensor", "select", "number", "binary_sensor"]
+    )
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
 

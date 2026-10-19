@@ -211,13 +211,22 @@ def holiday_from_dict(raw: Any) -> Holiday:
     if scene is not None and not isinstance(scene, str):
         raise ValueError(f"holiday 'scene' must be an entity id string, got {scene!r}")
 
+    palette = raw.get("palette")
+    if palette is not None and not isinstance(palette, (str, list)):
+        raise ValueError("holiday palette must be an id or a list of colors")
+    if isinstance(palette, list):
+        from .actions.lights import parse_color
+
+        for color in palette:
+            parse_color(color)
     return Holiday(
         id=holiday_id,
         name=name,
         enabled=enabled,
         date_rule=date_rule,
         active_window=window,
-        palette_id=raw.get("palette"),
+        palette_id=palette if isinstance(palette, str) else None,
+        palette_colors=list(palette) if isinstance(palette, list) else None,
         scene=scene,
     )
 

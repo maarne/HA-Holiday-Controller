@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from ..const import SIGNAL_ROUTINES_UPDATED
 from .fades import FadeEngine, FadeJob
 from .fades import spec_from_dict as fade_spec_from_dict
 from .lights import async_turn_off, async_turn_on, parse_color
@@ -122,6 +124,7 @@ class SequenceRunner:
 
         job = SequenceJob(key=key, steps=steps, policy=policy, targets=targets)
         self._jobs.append(job)
+        async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
         job.task = self.hass.async_create_task(
             self._async_run(job, conflicts if policy == "queue" else ())
         )
@@ -148,6 +151,7 @@ class SequenceRunner:
             self.fades.cancel_job(fade_job, reason)
         if job.task is not None and not job.task.done():
             job.task.cancel()
+        async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
 
     async def async_shutdown(self) -> None:
         """Cancel everything and wait for the tasks to finish."""
@@ -189,6 +193,7 @@ class SequenceRunner:
         finally:
             if job in self._jobs:
                 self._jobs.remove(job)
+            async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
 
     async def _async_run_step(self, job: SequenceJob, step: SequenceStep) -> None:
         """Run one step; raises CancelledError when the job was cancelled."""
@@ -260,7 +265,12 @@ def _collect_targets(steps: list[SequenceStep]) -> set[str]:
             if step.kind == "fade":
                 raw = step.params.get("entity_id") or step.params.get("targets") or []
             else:
-                raw = step.params.get("entity_id") or step.params.get("players") or []
+                raw = (
+                    step.params.get("entity_id")
+                    or step.params.get("players")
+                    or step.params.get("targets")
+                    or []
+                )
             if isinstance(raw, str):
                 raw = [raw]
             targets.update(raw)

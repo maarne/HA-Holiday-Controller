@@ -10,6 +10,9 @@ CONF_IMPORTED = "imported"
 
 # Options keys
 CONF_FADE_STEP_INTERVAL = "fade_step_interval"
+CONF_AUDIO_MAX_SIZE_MB = "audio_max_size_mb"
+CONF_DEFAULT_MEDIA_PLAYERS = "default_media_players"
+DEFAULT_AUDIO_MAX_SIZE_MB = 20
 DEFAULT_FADE_STEP_INTERVAL = 0.2
 MIN_FADE_STEP_INTERVAL = 0.05
 MAX_FADE_STEP_INTERVAL = 2.0
@@ -36,6 +39,9 @@ SERVICE_RUN_ROUTINE = "run_routine"
 # hass.data keys
 DATA_ENGINE = "engine"
 DATA_COORDINATOR = "coordinator"
+DATA_AUDIO = "audio"
+OVERRIDE_MODES = ("auto", "force_on", "force_off")
+SIGNAL_ROUTINES_UPDATED = f"{DOMAIN}_routines_updated"
 
 # Storage (Home Assistant .storage/holiday_controller)
 STORAGE_VERSION = 1

@@ -20,6 +20,7 @@ from .const import (
     DOMAIN,
     MAX_FADE_STEP_INTERVAL,
     MIN_FADE_STEP_INTERVAL,
+    OVERRIDE_MODES,
     SERVICE_FADE,
     SERVICE_PLAY_SOUND,
     SERVICE_RUN_ROUTINE,
@@ -29,6 +30,7 @@ from .const import (
 )
 from .coordinator import HolidayControllerCoordinator
 from .models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES
+from .palettes import fade_with_palette, prepare_steps
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +48,7 @@ FADE_SCHEMA = vol.Schema(
             vol.Coerce(float), vol.Range(min=1.0, max=10.0)
         ),
         vol.Optional("colors"): vol.Any(cv.string, [vol.Any(cv.string, [cv.byte])]),
+        vol.Optional("palette"): cv.string,
         vol.Optional("from_brightness"): cv.byte,
         vol.Optional("to_brightness"): cv.byte,
         vol.Optional("step_interval"): vol.All(
@@ -72,7 +75,7 @@ FADE_SCHEMA = vol.Schema(
 
 PLAY_SOUND_SCHEMA = vol.Schema(
     {
-        vol.Required("entity_id"): cv.entity_ids,
+        vol.Optional("entity_id"): cv.entity_ids,
         vol.Required("asset"): cv.string,
         vol.Optional("volume"): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
         vol.Optional("stop_others", default=False): cv.boolean,
@@ -123,18 +126,26 @@ def _coordinator(hass: HomeAssistant) -> HolidayControllerCoordinator:
 async def _async_handle_fade(call: ServiceCall) -> None:
     """Handle the fade service call."""
     engine = _engine(call.hass)
+    _ensure_enabled(engine)
     try:
-        spec = fade_spec_from_dict(dict(call.data))
+        coordinator = call.hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
+        spec = fade_spec_from_dict(
+            fade_with_palette(dict(call.data), coordinator.data if coordinator else {})
+        )
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
+    engine.managed_lights.update(spec.targets)
     engine.fades.start(spec)
 
 
 async def _async_handle_play_sound(call: ServiceCall) -> None:
     """Handle the play_sound service call."""
     engine = _engine(call.hass)
+    _ensure_enabled(engine)
     try:
-        spec = sound_spec_from_dict(dict(call.data))
+        data = dict(call.data)
+        data.setdefault("entity_id", engine.sound.default_players)
+        spec = sound_spec_from_dict(data)
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
     await engine.sound.async_play(
@@ -173,6 +184,7 @@ async def _async_handle_stop(call: ServiceCall) -> None:
 async def _async_handle_run_routine(call: ServiceCall) -> None:
     """Run a stored routine, evaluating its conditions first."""
     engine = _engine(call.hass)
+    _ensure_enabled(engine)
     coordinator = _coordinator(call.hass)
     data = coordinator.data or {}
 
@@ -189,18 +201,42 @@ async def _async_handle_run_routine(call: ServiceCall) -> None:
             now=dt_util.now(),
             holidays=data.get("holidays", []),
             occurrence=data.get("occurrence"),
+            force_holiday=data.get("override_mode") == "force_on",
         )
         if not evaluate(routine.conditions, context):
             _LOGGER.debug("Routine %r skipped: conditions not met", routine.id)
             return
 
-    job = engine.sequences.start(
-        f"routine:{routine.id}", routine.steps, policy=routine.policy
-    )
+    try:
+        steps = prepare_steps(routine.steps, data, engine.sound.default_players)
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+    job = engine.sequences.start(f"routine:{routine.id}", steps, policy=routine.policy)
+    if job is not None:
+        engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
     if job is None:
         _LOGGER.info(
             "Routine %r skipped: busy and policy is %r", routine.id, routine.policy
         )
+
+
+def _ensure_enabled(engine: ActionEngine) -> None:
+    if not engine.sound.enabled:
+        raise ServiceValidationError(
+            "Controller is forced off; select Auto or Force on first"
+        )
+
+
+async def _async_handle_controls(call: ServiceCall) -> None:
+    try:
+        if call.service == "set_override":
+            await _coordinator(call.hass).async_set_controls(**dict(call.data))
+        else:
+            await _coordinator(call.hass).async_set_controls(
+                master_volume=call.data["volume_level"]
+            )
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
 
 
 @callback
@@ -234,4 +270,27 @@ def async_setup_actions(hass: HomeAssistant) -> None:
         SERVICE_RUN_ROUTINE,
         _async_handle_run_routine,
         schema=RUN_ROUTINE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "set_override",
+        _async_handle_controls,
+        schema=vol.Schema(
+            {
+                vol.Required("mode"): vol.In(OVERRIDE_MODES),
+                vol.Optional("holiday_id"): cv.string,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "set_master_volume",
+        _async_handle_controls,
+        schema=vol.Schema(
+            {
+                vol.Required("volume_level"): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=1)
+                ),
+            }
+        ),
     )
