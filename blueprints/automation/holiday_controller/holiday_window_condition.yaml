@@ -1,0 +1,88 @@
+blueprint:
+  name: Run actions inside a holiday window
+  description: >-
+    Gate any automation with holiday state: the given triggers fire the given
+    actions only when the holiday check passes and the clock is inside the
+    window and weekdays. By default it requires an active holiday (see
+    sensor.current_holiday); adjust the holiday check template for a specific
+    holiday or {{ true }} to disable it. Routines run through the
+    holiday_controller.run_routine service evaluate the same conditions on
+    their own — this blueprint is for automations that do not use routines.
+  domain: automation
+  author: arnefam
+  homeassistant:
+    min_version: "2026.10.0"
+  source_url: https://gitlab.arnefam.com/arnefam/home-assistant-holidays
+  input:
+    triggers:
+      name: Triggers
+      description: What starts this automation.
+      selector:
+        trigger: {}
+    holiday_check:
+      name: Holiday check
+      description: >-
+        Jinja expression that must be true. Default: any active holiday.
+        A specific holiday:
+        {{ is_state_attr('sensor.holiday_automation_controller_current_holiday',
+        'holiday_id', 'halloween') }}. Always run: {{ true }}.
+      default: >-
+        {{ is_state_attr('sensor.holiday_automation_controller_current_holiday',
+        'active', true) }}
+      selector:
+        template:
+    window_start:
+      name: Window start
+      description: >-
+        Only run from this time (HH:MM). With start equal to end (the
+        default), every time is allowed.
+      default: "00:00"
+      selector:
+        time:
+    window_end:
+      name: Window end
+      description: >-
+        Until this time (HH:MM). An end earlier than the start wraps past
+        midnight, e.g. 22:00 to 02:00.
+      default: "00:00"
+      selector:
+        time:
+    weekdays:
+      name: Weekdays
+      description: Days of the week that may run; deselect days to narrow it.
+      default:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+        - sat
+        - sun
+      selector:
+        select:
+          multiple: true
+          options:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+    actions:
+      name: Actions
+      description: What to run when a trigger fires inside the window.
+      selector:
+        action: {}
+
+triggers: !input triggers
+
+conditions:
+  - condition: template
+    value_template: !input holiday_check
+  - condition: time
+    after: !input window_start
+    before: !input window_end
+    weekday: !input weekdays
+
+actions: !input actions

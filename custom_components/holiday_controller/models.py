@@ -61,6 +61,25 @@ class Holiday:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+ROUTINE_POLICIES = ("queue", "interrupt", "skip")
+
+
+@dataclass(slots=True)
+class Routine:
+    """A named sequence of actions gated by conditions (PLAN §2/§3.2)."""
+
+    id: str
+    name: str = ""
+    # Raw trigger config, kept for Phase 6 (routines are invoked via run_routine
+    # or the blueprints, not subscribed by the integration yet).
+    trigger: list[Any] = field(default_factory=list)
+    # Parsed condition.Condition objects (implicit AND); see condition.py.
+    conditions: list[Any] = field(default_factory=list)
+    # Parsed actions.sequence.SequenceStep objects.
+    steps: list[Any] = field(default_factory=list)
+    policy: str = "interrupt"  # queue | interrupt | skip
+
+
 @dataclass(slots=True)
 class Season:
     """Ordered chain of holidays."""

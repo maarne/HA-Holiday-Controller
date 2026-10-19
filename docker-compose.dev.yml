@@ -12,6 +12,7 @@ services:
     volumes:
       - ./config:/config
       - ./custom_components:/config/custom_components
+      - ./blueprints:/config/blueprints
 
   mosquitto:
     image: eclipse-mosquitto:2

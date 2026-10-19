@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.holiday_controller.calendar import HolidayOccurrence
 from custom_components.holiday_controller.const import DOMAIN
+from custom_components.holiday_controller.models import ActiveWindow
 
 
 async def _setup(hass: HomeAssistant, mock_config_entry) -> None:
@@ -91,3 +92,62 @@ async def test_sensor_prefixes_upcoming(hass: HomeAssistant, mock_config_entry) 
     assert state.attributes["days_until"] == 67
     assert "end_date" not in state.attributes
     assert "days_since" not in state.attributes
+
+
+async def test_sensor_window_attributes(hass: HomeAssistant, mock_config_entry) -> None:
+    """The sensor exposes the holiday's window and whether it is open now."""
+    await _setup(hass, mock_config_entry)
+    coordinator = hass.data[DOMAIN][mock_config_entry.entry_id]
+    coordinator.async_set_updated_data(
+        {
+            "stored": {},
+            "holidays": [],
+            "occurrence": HolidayOccurrence(
+                holiday_id="halloween",
+                name="Halloween",
+                start_date=date(2026, 10, 31),
+                end_date=date(2026, 10, 31),
+                is_active=True,
+                days_until=0,
+                days_since=0,
+            ),
+            "active_holiday": "halloween",
+            "active_window": ActiveWindow(
+                start=time(17, 0), end=time(22, 0), weekdays=[4, 5]
+            ),
+            "in_window": True,
+        }
+    )
+
+    state = hass.states.get("sensor.holiday_automation_controller_current_holiday")
+    assert state is not None
+    assert state.attributes["in_window"] is True
+    assert state.attributes["active_window"] == "fri,sat 17:00-22:00"
+
+
+async def test_sensor_without_window(hass: HomeAssistant, mock_config_entry) -> None:
+    """No configured window → no active_window attribute, in_window stays false."""
+    await _setup(hass, mock_config_entry)
+    coordinator = hass.data[DOMAIN][mock_config_entry.entry_id]
+    coordinator.async_set_updated_data(
+        {
+            "stored": {},
+            "holidays": [],
+            "occurrence": HolidayOccurrence(
+                holiday_id="halloween",
+                name="Halloween",
+                start_date=date(2026, 10, 31),
+                is_active=True,
+                days_until=0,
+                days_since=0,
+            ),
+            "active_holiday": "halloween",
+            "active_window": None,
+            "in_window": False,
+        }
+    )
+
+    state = hass.states.get("sensor.holiday_automation_controller_current_holiday")
+    assert state is not None
+    assert state.attributes["in_window"] is False
+    assert "active_window" not in state.attributes

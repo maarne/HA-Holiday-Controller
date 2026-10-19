@@ -31,9 +31,11 @@ SERVICE_PLAY_SOUND = "play_sound"
 SERVICE_STOP_SOUND = "stop_sound"
 SERVICE_SET_VOLUME = "set_volume"
 SERVICE_STOP = "stop"
+SERVICE_RUN_ROUTINE = "run_routine"
 
 # hass.data keys
 DATA_ENGINE = "engine"
+DATA_COORDINATOR = "coordinator"
 
 # Storage (Home Assistant .storage/holiday_controller)
 STORAGE_VERSION = 1

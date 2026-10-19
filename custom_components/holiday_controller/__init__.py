@@ -12,6 +12,8 @@ from homeassistant.helpers.typing import ConfigType
 from .actions import ActionEngine
 from .const import (
     CONF_FADE_STEP_INTERVAL,
+    CONF_IMPORTED,
+    DATA_COORDINATOR,
     DATA_ENGINE,
     DEFAULT_FADE_STEP_INTERVAL,
     DOMAIN,
@@ -25,11 +27,16 @@ _LOGGER = logging.getLogger(__name__)
 type HolidayControllerConfigEntry = ConfigEntry[HolidayControllerCoordinator]
 
 # YAML schema — supports the `holiday_controller:` block from the README.
-# The raw config is imported into a config entry (UI is the primary config path).
+# The raw config is imported into a config entry (UI is the primary config path)
+# and then seeds the persistent store on first setup.
 CONFIG_SCHEMA = vol.Schema(
     {
         vol.Optional(DOMAIN): vol.Schema(
-            {vol.Optional("holidays", default=list): list},
+            {
+                vol.Optional("holidays", default=list): list,
+                vol.Optional("routines", default=list): list,
+                vol.Optional("palettes", default=list): list,
+            },
             extra=vol.ALLOW_EXTRA,
         )
     },
@@ -66,6 +73,13 @@ async def async_setup_entry(
     async_setup_actions(hass)
 
     store = HolidayStore(hass)
+    # Seed the store once from YAML-imported config. The store is the source
+    # of truth afterwards (UI edits and future features write to it).
+    imported = entry.data.get(CONF_IMPORTED)
+    if imported and not await store.async_load():
+        _LOGGER.info("Seeding persistent storage from imported YAML configuration")
+        await store.async_save(dict(imported))
+
     coordinator = HolidayControllerCoordinator(hass, entry, store)
 
     await coordinator.async_config_entry_first_refresh()
@@ -76,6 +90,7 @@ async def async_setup_entry(
     engine = ActionEngine(hass, default_interval=default_interval)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    hass.data[DOMAIN][DATA_COORDINATOR] = coordinator
     hass.data[DOMAIN][DATA_ENGINE] = engine
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
@@ -96,6 +111,7 @@ async def async_unload_entry(
     if engine is not None:
         await engine.async_shutdown()
 
+    data.pop(DATA_COORDINATOR, None)
     coordinator: HolidayControllerCoordinator | None = data.pop(entry.entry_id, None)
     if coordinator is not None:
         await coordinator.async_shutdown()

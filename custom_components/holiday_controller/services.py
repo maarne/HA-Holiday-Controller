@@ -1,4 +1,4 @@
-"""Service registrations for Holiday Automation Controller (Phase 2)."""
+"""Service registrations for Holiday Automation Controller."""
 
 from __future__ import annotations
 
@@ -8,21 +8,26 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from .actions import ActionEngine
 from .actions.fades import spec_from_dict as fade_spec_from_dict
 from .actions.sound import spec_from_dict as sound_spec_from_dict
+from .condition import ConditionContext, evaluate
 from .const import (
+    DATA_COORDINATOR,
     DATA_ENGINE,
     DOMAIN,
     MAX_FADE_STEP_INTERVAL,
     MIN_FADE_STEP_INTERVAL,
     SERVICE_FADE,
     SERVICE_PLAY_SOUND,
+    SERVICE_RUN_ROUTINE,
     SERVICE_SET_VOLUME,
     SERVICE_STOP,
     SERVICE_STOP_SOUND,
 )
+from .coordinator import HolidayControllerCoordinator
 from .models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,6 +96,13 @@ STOP_SCHEMA = vol.Schema(
     {vol.Optional("entity_id"): cv.entity_ids}, extra=vol.ALLOW_EXTRA
 )
 
+RUN_ROUTINE_SCHEMA = vol.Schema(
+    {
+        vol.Required("routine_id"): cv.string,
+        vol.Optional("skip_conditions", default=False): cv.boolean,
+    }
+)
+
 
 def _engine(hass: HomeAssistant) -> ActionEngine:
     """Return the action engine, or raise when the entry is not loaded."""
@@ -98,6 +110,14 @@ def _engine(hass: HomeAssistant) -> ActionEngine:
     if engine is None:
         raise HomeAssistantError("Holiday Automation Controller is not loaded")
     return engine
+
+
+def _coordinator(hass: HomeAssistant) -> HolidayControllerCoordinator:
+    """Return the coordinator, or raise when the entry is not loaded."""
+    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
+    if coordinator is None:
+        raise HomeAssistantError("Holiday Automation Controller is not loaded")
+    return coordinator
 
 
 async def _async_handle_fade(call: ServiceCall) -> None:
@@ -150,9 +170,42 @@ async def _async_handle_stop(call: ServiceCall) -> None:
     _LOGGER.debug("stop service: cancelled %d sequences, %d fades", sequences, fades)
 
 
+async def _async_handle_run_routine(call: ServiceCall) -> None:
+    """Run a stored routine, evaluating its conditions first."""
+    engine = _engine(call.hass)
+    coordinator = _coordinator(call.hass)
+    data = coordinator.data or {}
+
+    routine_id = str(call.data["routine_id"]).strip()
+    routines = data.get("routines", [])
+    routine = next((r for r in routines if r.id.lower() == routine_id.lower()), None)
+    if routine is None:
+        known = ", ".join(r.id for r in routines) or "none configured"
+        raise ServiceValidationError(f"Unknown routine {routine_id!r} ({known})")
+
+    if not call.data.get("skip_conditions", False):
+        context = ConditionContext(
+            hass=call.hass,
+            now=dt_util.now(),
+            holidays=data.get("holidays", []),
+            occurrence=data.get("occurrence"),
+        )
+        if not evaluate(routine.conditions, context):
+            _LOGGER.debug("Routine %r skipped: conditions not met", routine.id)
+            return
+
+    job = engine.sequences.start(
+        f"routine:{routine.id}", routine.steps, policy=routine.policy
+    )
+    if job is None:
+        _LOGGER.info(
+            "Routine %r skipped: busy and policy is %r", routine.id, routine.policy
+        )
+
+
 @callback
 def async_setup_actions(hass: HomeAssistant) -> None:
-    """Register Phase 2 services (idempotent)."""
+    """Register the integration services (idempotent)."""
     if hass.services.has_service(DOMAIN, SERVICE_FADE):
         return
     hass.services.async_register(
@@ -175,4 +228,10 @@ def async_setup_actions(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_STOP, _async_handle_stop, schema=STOP_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RUN_ROUTINE,
+        _async_handle_run_routine,
+        schema=RUN_ROUTINE_SCHEMA,
     )

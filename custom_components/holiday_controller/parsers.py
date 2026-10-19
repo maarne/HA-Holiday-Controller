@@ -1,0 +1,320 @@
+"""Parse stored/YAML dicts into models (holidays, routines, rules, windows).
+
+The store is the single source of truth (the YAML import seeds it once), so
+everything that lands there is parsed here — per item, with clear errors so a
+single bad entry is skipped instead of breaking the whole coordinator refresh.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+from .actions.sequence import OVERLAP_POLICIES, steps_from_list
+from .condition import conditions_from_list, weekday_indices
+from .models import ActiveWindow, DateRule, Holiday, Routine
+
+_LOGGER = logging.getLogger(__name__)
+
+DATE_RULE_TYPES = ("fixed", "nth_weekday", "span", "relative")
+_NTH_WORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+
+_FIXED_RE = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+_NTH_RE = re.compile(
+    r"^(\d{1,2})\s+(first|second|third|fourth|fifth)"
+    r"-(mon|tue|wed|thu|fri|sat|sun)$",
+    re.IGNORECASE,
+)
+
+
+def slug(text: str) -> str:
+    """Turn a name into a stable lowercase id (`Porch Scare` → `porch_scare`)."""
+    return re.sub(r"[^a-z0-9]+", "_", text.strip().lower()).strip("_")
+
+
+# ---------------------------------------------------------------------------
+# Dates and windows
+# ---------------------------------------------------------------------------
+
+
+def date_rule_from_value(value: Any) -> DateRule:
+    """Parse a YAML `date:` value: `"10-31"`, `"11 fourth-thu"` or a mapping."""
+    if isinstance(value, Mapping):
+        return _date_rule_from_dict(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if match := _FIXED_RE.match(text):
+            month, day = int(match.group(1)), int(match.group(2))
+            return _validated_date_rule(DateRule(type="fixed", month=month, day=day))
+        if " to " in text.lower():
+            raise ValueError(
+                f"span date strings ({value!r}) are not supported yet; use "
+                "date: {type: span, from_month: 12, from_day: 25, "
+                "to_month: 1, to_day: 1}"
+            )
+        if match := _NTH_RE.match(text):
+            return _validated_date_rule(
+                DateRule(
+                    type="nth_weekday",
+                    month=int(match.group(1)),
+                    nth=_NTH_WORDS[match.group(2).lower()],
+                    weekday=("mon", "tue", "wed", "thu", "fri", "sat", "sun").index(
+                        match.group(3).lower()
+                    ),
+                )
+            )
+        raise ValueError(
+            f'Unsupported date string {value!r}; use "MM-DD" (10-31), '
+            '"MONTH nth-weekday" (11 fourth-thu), or a mapping like '
+            "date: {type: fixed, month: 10, day: 31}"
+        )
+    raise ValueError(f"date expects a string or mapping, got {value!r}")
+
+
+def _date_rule_from_dict(raw: Mapping[str, Any]) -> DateRule:
+    rule_type = str(raw.get("type", "fixed"))
+    if rule_type not in DATE_RULE_TYPES:
+        raise ValueError(
+            f"Unknown date rule type {rule_type!r}; expected one of: "
+            f"{', '.join(DATE_RULE_TYPES)}"
+        )
+    kwargs: dict[str, Any] = {}
+    for key in (
+        "month",
+        "day",
+        "nth",
+        "from_month",
+        "from_day",
+        "to_month",
+        "to_day",
+        "offset_days",
+    ):
+        if raw.get(key) is not None:
+            kwargs[key] = _as_int(raw[key], key)
+    if raw.get("weekday") is not None:
+        kwargs["weekday"] = weekday_indices([raw["weekday"]])[0]
+    if raw.get("name_template") is not None:
+        kwargs["name_template"] = str(raw["name_template"])
+    return _validated_date_rule(DateRule(type=rule_type, **kwargs))
+
+
+def _validated_date_rule(rule: DateRule) -> DateRule:
+    """Check the fields each rule type needs."""
+    if rule.type == "fixed" and (rule.month is None or rule.day is None):
+        raise ValueError("fixed date rule needs 'month' and 'day'")
+    if rule.type == "nth_weekday" and (rule.nth is None or rule.weekday is None):
+        raise ValueError("nth_weekday date rule needs 'nth' and 'weekday'")
+    if rule.type == "span" and (
+        rule.from_month is None
+        or rule.from_day is None
+        or rule.to_month is None
+        or rule.to_day is None
+    ):
+        raise ValueError(
+            "span date rule needs 'from_month', 'from_day', 'to_month', 'to_day'"
+        )
+    if rule.type == "relative" and (rule.month is None or rule.day is None):
+        raise ValueError("relative date rule needs 'month' and 'day'")
+    return rule
+
+
+def _as_int(value: Any, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a number, got {value!r}")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"{label} must be a number, got {value!r}") from err
+
+
+def window_from_values(active_hours: Any, weekdays: Any = None) -> ActiveWindow | None:
+    """Build an ActiveWindow from `active_hours` (str/mapping) + `weekdays`.
+
+    Unsupported values (e.g. sunrise/sunset tokens) raise ValueError; callers
+    degrade to "no window" with a warning so the holiday stays usable.
+    """
+    start = end = None
+    if active_hours is not None:
+        if isinstance(active_hours, Mapping):
+            start_raw, end_raw = active_hours.get("start"), active_hours.get("end")
+        elif isinstance(active_hours, str):
+            parts = [part.strip() for part in active_hours.split("-")]
+            if len(parts) != 2:
+                raise ValueError(
+                    f'active_hours expects "HH:MM-HH:MM", got {active_hours!r}'
+                )
+            start_raw, end_raw = parts
+        else:
+            raise ValueError(
+                f'active_hours expects "HH:MM-HH:MM", got {active_hours!r}'
+            )
+        start = dt_util.parse_time(str(start_raw)) if start_raw else None
+        end = dt_util.parse_time(str(end_raw)) if end_raw else None
+        if start is None or end is None:
+            raise ValueError(
+                f"active_hours {active_hours!r} is invalid or uses sunrise/sunset "
+                "tokens (not supported yet); use HH:MM-HH:MM"
+            )
+    days = weekday_indices(weekdays) if weekdays is not None else None
+    if start is None and end is None and days is None:
+        return None
+    return ActiveWindow(start=start, end=end, weekdays=days)
+
+
+# ---------------------------------------------------------------------------
+# Holidays and routines
+# ---------------------------------------------------------------------------
+
+
+def holiday_from_dict(raw: Any) -> Holiday:
+    """Parse one stored/YAML holiday."""
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"holiday must be a mapping, got {type(raw).__name__}")
+    name = raw.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("holiday needs a non-empty 'name'")
+    name = name.strip()
+
+    holiday_id = raw.get("id")
+    if holiday_id is None:
+        holiday_id = slug(name)
+    if not isinstance(holiday_id, str) or not holiday_id.strip():
+        raise ValueError("holiday 'id' must be a non-empty string")
+    holiday_id = holiday_id.strip()
+
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"holiday 'enabled' must be true/false, got {enabled!r}")
+
+    date_rule = None
+    if raw.get("date") is not None:
+        date_rule = date_rule_from_value(raw["date"])
+    else:
+        _LOGGER.warning(
+            "Holiday %r has no 'date' rule and will never be active", holiday_id
+        )
+
+    window: ActiveWindow | None = None
+    try:
+        if raw.get("active_window") is not None:
+            window = window_from_values(raw["active_window"], raw.get("weekdays"))
+        elif raw.get("active_hours") is not None or raw.get("weekdays") is not None:
+            window = window_from_values(raw.get("active_hours"), raw.get("weekdays"))
+    except ValueError as err:
+        _LOGGER.warning("Holiday %r: ignoring active window: %s", holiday_id, err)
+
+    scene = raw.get("scene")
+    if scene is not None and not isinstance(scene, str):
+        raise ValueError(f"holiday 'scene' must be an entity id string, got {scene!r}")
+
+    return Holiday(
+        id=holiday_id,
+        name=name,
+        enabled=enabled,
+        date_rule=date_rule,
+        active_window=window,
+        palette_id=raw.get("palette"),
+        scene=scene,
+    )
+
+
+def routine_from_dict(raw: Any) -> Routine:
+    """Parse one stored/YAML routine."""
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"routine must be a mapping, got {type(raw).__name__}")
+    name = raw.get("name")
+    routine_id = raw.get("id")
+    if routine_id is None and isinstance(name, str) and name.strip():
+        routine_id = slug(name)
+    if not isinstance(routine_id, str) or not routine_id.strip():
+        raise ValueError("routine needs an 'id' (or a 'name' to derive one from)")
+    routine_id = routine_id.strip()
+
+    conditions = conditions_from_list(
+        raw.get("condition")
+        if raw.get("condition") is not None
+        else raw.get("conditions")
+    )
+
+    actions = raw.get("actions") if raw.get("actions") is not None else raw.get("steps")
+    if actions is None:
+        actions = []
+    if not isinstance(actions, list):
+        raise ValueError(f"routine {routine_id!r}: 'actions' must be a list")
+    steps = steps_from_list(actions)
+
+    trigger = (
+        raw.get("trigger") if raw.get("trigger") is not None else raw.get("triggers")
+    )
+    if trigger is None:
+        trigger = []
+    if not isinstance(trigger, list):
+        raise ValueError(f"routine {routine_id!r}: 'trigger' must be a list")
+
+    policy = raw.get("policy", "interrupt")
+    if policy not in OVERLAP_POLICIES:
+        raise ValueError(
+            f"routine {routine_id!r}: unknown policy {policy!r}; expected one of: "
+            f"{', '.join(OVERLAP_POLICIES)}"
+        )
+
+    return Routine(
+        id=routine_id,
+        name=(
+            str(name).strip() if isinstance(name, str) and name.strip() else routine_id
+        ),
+        trigger=list(trigger),
+        conditions=conditions,
+        steps=steps,
+        policy=policy,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Whole store
+# ---------------------------------------------------------------------------
+
+
+def parse_stored(
+    stored: Mapping[str, Any],
+) -> tuple[list[Holiday], list[Routine], list[str]]:
+    """Parse stored holidays and routines; return (items, errors).
+
+    Errors are human-readable strings for the coordinator to log; invalid
+    items are skipped so one typo cannot break the integration.
+    """
+    holidays: list[Holiday] = []
+    routines: list[Routine] = []
+    errors: list[str] = []
+
+    seen_holidays: set[str] = set()
+    for index, item in enumerate(stored.get("holidays") or []):
+        try:
+            holiday = holiday_from_dict(item)
+        except ValueError as err:
+            errors.append(f"holidays[{index}]: {err}")
+            continue
+        if holiday.id in seen_holidays:
+            errors.append(f"holidays[{index}]: duplicate holiday id {holiday.id!r}")
+            continue
+        seen_holidays.add(holiday.id)
+        holidays.append(holiday)
+
+    seen_routines: set[str] = set()
+    for index, item in enumerate(stored.get("routines") or []):
+        try:
+            routine = routine_from_dict(item)
+        except ValueError as err:
+            errors.append(f"routines[{index}]: {err}")
+            continue
+        if routine.id in seen_routines:
+            errors.append(f"routines[{index}]: duplicate routine id {routine.id!r}")
+            continue
+        seen_routines.add(routine.id)
+        routines.append(routine)
+
+    return holidays, routines, errors

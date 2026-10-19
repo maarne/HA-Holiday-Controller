@@ -158,6 +158,20 @@
           "description": "Only cancel actions touching these entities. Omit to cancel everything."
         }
       }
+    },
+    "run_routine": {
+      "name": "Run routine",
+      "description": "Runs a configured routine after checking its conditions (holiday, time window, weekdays, light level).",
+      "fields": {
+        "routine_id": {
+          "name": "Routine",
+          "description": "The id of the routine to run (see the routine definitions)."
+        },
+        "skip_conditions": {
+          "name": "Skip conditions",
+          "description": "Run the routine even when its conditions are not met (e.g. for manual testing from a dashboard)."
+        }
+      }
     }
   }
 }

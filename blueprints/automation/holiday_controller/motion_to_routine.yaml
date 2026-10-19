@@ -1,0 +1,57 @@
+blueprint:
+  name: Motion triggers a holiday routine
+  description: >-
+    Runs a routine from the Holiday Automation Controller when motion is
+    detected. Holiday, time-window and weekday gating live on the routine
+    itself — run_routine checks the routine's conditions before it starts any
+    action, so no gate is needed in this automation.
+  domain: automation
+  author: arnefam
+  homeassistant:
+    min_version: "2026.10.0"
+  source_url: https://gitlab.arnefam.com/arnefam/home-assistant-holidays
+  input:
+    motion_entity:
+      name: Motion sensor
+      selector:
+        entity:
+          filter:
+            - device_class: motion
+              domain: binary_sensor
+    routine_id:
+      name: Routine id
+      description: The id of the routine to run, e.g. porch_scare.
+      selector:
+        text:
+    from_state:
+      name: Previous state
+      description: Only trigger when the sensor comes from this state.
+      default: "off"
+      selector:
+        select:
+          options:
+            - "off"
+            - "on"
+    to_state:
+      name: New state
+      description: The state that triggers the routine.
+      default: "on"
+      selector:
+        select:
+          options:
+            - "on"
+            - "off"
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  trigger: state
+  entity_id: !input motion_entity
+  from: !input from_state
+  to: !input to_state
+
+actions:
+  action: holiday_controller.run_routine
+  data:
+    routine_id: !input routine_id

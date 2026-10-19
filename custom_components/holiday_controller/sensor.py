@@ -11,8 +11,10 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .condition import WEEKDAY_NAMES
 from .const import DOMAIN
 from .coordinator import HolidayControllerCoordinator
+from .models import ActiveWindow
 
 
 async def async_setup_entry(
@@ -66,7 +68,11 @@ class CurrentHolidaySensor(
             "domain": DOMAIN,
             "holidays_count": len(data.get("holidays", [])),
             "active": occ.is_active if occ else False,
+            "in_window": bool(data.get("in_window", False)),
         }
+        window = data.get("active_window")
+        if window is not None:
+            attrs["active_window"] = _format_window(window)
         if occ:
             attrs["holiday_id"] = occ.holiday_id
             attrs["name"] = occ.name
@@ -78,3 +84,13 @@ class CurrentHolidaySensor(
             if occ.days_since is not None:
                 attrs["days_since"] = occ.days_since
         return attrs
+
+
+def _format_window(window: ActiveWindow) -> str:
+    """Render a holiday window for the UI, e.g. 'fri,sat 17:00-22:00'."""
+    parts: list[str] = []
+    if window.weekdays:
+        parts.append(",".join(WEEKDAY_NAMES[day] for day in window.weekdays))
+    if window.start is not None and window.end is not None:
+        parts.append(f"{window.start:%H:%M}-{window.end:%H:%M}")
+    return " ".join(parts)

@@ -80,7 +80,12 @@ def evaluate_date_rule(rule: DateRule, year: int) -> date | tuple[date, date]:
         d1 = rule.from_day or 1
         m2 = rule.to_month or m1
         d2 = rule.to_day or d1
-        return (date(year, m1, d1), date(year, m2, d2))
+        start = date(year, m1, d1)
+        end = date(year, m2, d2)
+        if end < start:
+            # Spans like "12-25 to 01-01" cross into the new year.
+            end = date(year + 1, m2, d2)
+        return (start, end)
     if rule.type == "relative":
         base = evaluate_date_rule(
             DateRule(type="fixed", month=rule.month, day=rule.day),
@@ -161,12 +166,20 @@ def find_active_holiday(
         else:
             d1 = d0
         items.append((d0, d1, h))
+    # Also consider last year's spans: "12-25 to 01-01" is still active on
+    # January 1st, which belongs to the next calendar year. Appended last so
+    # current-year matches win.
+    for h in holidays:
+        if not h.enabled or h.date_rule is None:
+            continue
+        ev = evaluate_date_rule(h.date_rule, year - 1)
+        if isinstance(ev, tuple):
+            items.append((ev[0], ev[1], h))
     # find active (today in range)
     for d0, d1, h in items:
         if d0 <= today <= d1:
             days_until = (d1 - today).days if d1 >= today else 0
             days_since = (today - d0).days
-            is_within_window(now, h.active_window) if h.active_window else True
             return HolidayOccurrence(
                 holiday_id=h.id,
                 name=h.name,

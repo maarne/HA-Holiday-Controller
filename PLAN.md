@@ -21,7 +21,7 @@ All triggers, actions, fades, audio, and UI live inside HA.
 
 | Decision | Choice |
 |---|---|
-| Shipped services | `fade`, `play_sound`, `stop_sound`, `set_volume`, `stop` (`run_routine`/`run_sequence` deferred to Phase 3/6) |
+| Shipped services | `run_routine`, `fade`, `play_sound`, `stop_sound`, `set_volume`, `stop` (`run_sequence` deferred to Phase 6) |
 | Fade curves | `linear`, `ease_in`, `ease_out`, `ease_in_out`, `accelerate` (`t^exponent`), `decelerate` — `exponent` exposed on `FadeSpec`, default **3.0** (resolves §8 Q1) |
 | Fade modes | `fade_in`, `fade_out`, `cycle`, `pulse`; `mode: accelerate` = `fade_in` alias that sets `curve=accelerate` unless a curve is given explicitly |
 | Frame math | `steps = max(1, floor(duration/interval))`, `frames = steps + 1`; interval recomputed as `duration/steps` |
@@ -33,14 +33,44 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Sound playback | asset id → `media-source://holiday_controller/audio/{asset}` (full URIs pass through); event-driven await of playback start (5 s grace) and stop (300 s timeout) |
 | Coverage floor | `--cov-fail-under=90` in CI + `scripts/test.sh` (Phase 2 suite: 97 tests, 96 %) |
 
-### Known gaps (found during Phase 2, not yet fixed)
+### Phase 3 decisions (locked during Phase 3)
 
-- **Phase 1 milestone lists "status services"** — no status/query services were ever
-  implemented (`sensor.current_holiday` covers some of it). Decide: implement in Phase 3
-  or drop from the milestone list.
-- **Coordinator does not parse `date_rule`** from stored holidays — holidays loaded from
-  storage get `date_rule=None` and are skipped by the calendar engine, so persisted
-  holidays are inert until this is wired (Phase 3 data-model work).
+| Decision | Choice |
+|---|---|
+| Trigger path now | **Service + blueprint only**: `holiday_controller.run_routine` is called from a normal HA automation. Built-in state listeners (no automation needed) are **Phase 6**. |
+| `run_routine` fields | `routine_id` (required, matched case-insensitively), `skip_conditions` (bool, default false). Unknown id → `ServiceValidationError`; conditions fail → debug log + return (never raises). |
+| Routine conditions | Evaluated by `condition.py` (pure, sync, no HA template engine): `holiday`, `time_window`, `weekdays`, `light_level`, `and`/`or`/`not`. A `holiday: <name>` check means *date-active* **and** inside that holiday's own window/weekdays. |
+| `light_level` | Missing / `unknown` / `unavailable` / non-numeric → **False** (fails closed). |
+| Boolean groups | A list inside `and`/`or` is a group; `not` with a **list** = `NOT(AND(list))` (HA-style). Empty list → True. Parse errors raise `ValueError` with a human-readable message. |
+| Persisted data | `parsers.py` turns stored/YAML dicts into typed `Holiday` / `Routine` / `DateRule` / `ActiveWindow`. The coordinator parses on every refresh; unparseable entries are logged and skipped, and duplicate ids are dropped (first wins). |
+| Store seeding | On first setup, if the store is empty and the entry carries imported YAML, the store is seeded once. The store is the source of truth afterwards; re-importing changed YAML requires deleting the config entry (documented, not automated). |
+| Sensor extra state | `in_window` (bool, holiday window open *now*) + `active_window` (e.g. `"fri,sat 17:00-22:00"`), both omitted/False when no window is configured. |
+| Blueprint mechanics | Only the `!input <name>` YAML tag creates inputs (`{{ input }}` does **not** substitute). Blueprint metadata key is `input:` (singular); a blueprint *instance* uses `use_blueprint: {path: ..., input: {...}}` — `inputs:` is rejected by HA. Blueprints live in `blueprints/automation/holiday_controller/` (folder must equal the blueprint domain). |
+| Blueprint gate | hassfest has **no** blueprint check, so the gate is: metadata loads via `Blueprint(..., schema=AUTOMATION_BLUEPRINT_SCHEMA)`, full instantiation through the `automation` component (real discovery + substitution + trigger/condition/action validation), **and** a live load on the dev instance. An entity created as `unavailable` counts as a failure — existence alone is not enough. |
+| Blueprint 1 — `motion_to_routine.yaml` | Inputs: `motion_entity`, `routine_id`, `from_state` (default `"off"`), `to_state` (default `"on"`). No gating in the automation — the routine's own conditions gate. `mode: single`, `max_exceeded: silent`. |
+| Blueprint 2 — `holiday_window_condition.yaml` | Inputs: `triggers` (TriggerSelector), `holiday_check` (template, default reads `active` attr on the current-holiday sensor), `window_start`/`window_end` (default `"00:00"` = always), `weekdays` (default all 7), `actions`. Conditions = template + time + weekday. |
+| Time condition semantics | Wraps midnight; `after == before` means *always true* (chosen neutral default); an empty `weekday: []` passes the schema but fails at runtime → default **all 7**. |
+| Sun tokens in windows | `sunrise`/`sunset` in a holiday window raise `ValueError`; the caller logs a warning and keeps the holiday with **no** window (the rest of the holiday still works). |
+
+### Resolved from the Phase 2 gap list
+
+- ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user
+  decision): the `sensor.current_holiday` state + attributes and the condition
+  evaluator cover status. Milestone list updated in §5.
+- ~~**Coordinator does not parse `date_rule`**~~ — **fixed in Phase 3**: the coordinator
+  now parses stored holidays/routines through `parsers.py`.
+
+### Known gaps (Phase 3, deferred by design)
+
+- **Palettes are accepted but not yet resolved**: `palettes` is parsed/persisted, but
+  named-color lookup inside fades/steps is still Phase 5 work.
+- **`routine.busy` sensor** is not exposed yet (overlap policy is enforced internally
+  by the sequence runner; the sensor lands with the dashboard phase).
+- **Window-boundary refresh**: the coordinator ticks every 60 s; event-driven refresh at
+  window start/end is still Phase 6.
+- **Trigger subscription** (integration-owned listeners, no automation) is Phase 6.
+- **YAML re-import**: editing `holiday_controller:` YAML after the entry exists is
+  ignored (single instance). Deleting the entry re-imports and re-seeds an empty store.
 
 ---
 
@@ -115,12 +145,14 @@ routines:
 ## 3. Feature design
 
 ### 3.1 Triggers
-**Phase 1 (service + blueprint):** routines are executed by calling the service
-`holiday_controller.run_routine` from any HA automation. Ship blueprints:
-- `motion_to_routine.yaml` — motion sensor → routine, with holiday/window conditions.
-- `holiday_window_condition.yaml` — reusable condition helper.
+**Shipped in Phase 3 (service + blueprint):** routines are executed by calling the
+service `holiday_controller.run_routine` from any HA automation. Blueprints shipped:
+- `motion_to_routine.yaml` — motion sensor → `run_routine` (the routine's own
+  conditions do the holiday/window/weekday gating).
+- `holiday_window_condition.yaml` — reusable trigger + holiday/time/weekday gate +
+  action wrapper.
 
-**Phase 3 (built-in engine):** the integration itself subscribes to
+**Phase 6 (built-in engine):** the integration itself subscribes to
 `async_track_state_change_event` for routine triggers, so **no HA automation is
 needed** — you pick an entity in the UI and it just works.
 
@@ -209,26 +241,30 @@ test-project/
 │   ├── const.py
 │   ├── config_flow.py         # config + options flow, YAML import
 │   ├── coordinator.py         # holiday/window state
-│   ├── models.py              # Holiday, Routine, FadeSpec, Palette, AudioAsset
-│   ├── calendar.py            # date-rules engine
+│   ├── models.py              # Holiday, Routine, FadeSpec, Palette, ActiveWindow
+│   ├── calendar.py            # date-rules engine + window evaluation
+│   ├── parsers.py             # stored/YAML dicts → Holiday/Routine/DateRule
 │   ├── store.py               # .storage persistence
 │   ├── condition.py           # condition evaluator (shared by both trigger paths)
 │   ├── media_source.py        # browse/upload/delete audio
+│   ├── sensor.py              # current-holiday sensor (state + attributes)
 │   ├── actions/
 │   │   ├── lights.py          # color utils + light calls
 │   │   ├── fades.py           # fade engine (curves, multi-color, accel)
 │   │   ├── sound.py           # playback / volume
 │   │   └── sequence.py        # routine runner, cancellation, overlap policy
-│   ├── triggers/              # phase 3: built-in listeners
+│   ├── triggers/              # phase 6: built-in listeners
 │   ├── services.yaml
 │   ├── strings.json · translations/en.json
-│   └── panel/                 # phase 3: holiday-card.js, routine-editor.js
-├── blueprints/holiday_controller/
+│   └── panel/                 # phase 5/6: holiday-card.js, routine-editor.js
+├── blueprints/automation/holiday_controller/
 │   ├── motion_to_routine.yaml
 │   └── holiday_window_condition.yaml
 ├── tests/                     # pytest + pytest-homeassistant-custom-component
-│   ├── test_calendar.py · test_fades.py · test_sequence.py
-│   ├── test_media_source.py · test_conditions.py
+│   ├── test_calendar.py · test_conditions.py · test_parsers.py · test_routines.py
+│   ├── test_blueprints.py · test_sensor.py · test_fades.py · test_sequence.py
+│   ├── test_services.py · test_media_source.py · test_init.py
+├── dev/mosquitto.conf         # fake-motion MQTT broker config (§6.3)
 ├── docs/  triggers.md · fades.md · audio.md · routines.md
 ├── requirements_test.txt
 ├── docker-compose.dev.yml     # local HA dev instance (see §6.3)
@@ -243,9 +279,9 @@ test-project/
 | Phase | Deliverable | Est. |
 |---|---|---|
 | **0 Foundation** | manifest, config entry, storage layer, test harness, CI (hassfest/pytest/ruff) | S |
-| **1 Calendar + palettes** | date engine, seasons, `sensor.current_holiday`, status services | M |
+| **1 Calendar + palettes** | date engine, seasons, `sensor.current_holiday` (status services **dropped in Phase 3** — sensor + condition evaluator cover status) | M |
 | **2 Action core** | light/color utils, **fade engine** (in/out/accelerate, multi-color), sound playback, sequence runner with cancellation | **L** |
-| **3 Triggers v1** | `run_routine` service + motion blueprint + condition evaluator | M |
+| **3 Triggers v1** | `run_routine` service + condition evaluator + both blueprints + store parsing | M |
 | **4 Audio upload** | media_source with upload/browse/delete, catalog + validation, URL import service | M |
 | **5 Dashboard** | `holiday-card`, override switch, volume control, options flow | M |
 | **6 Triggers v2** | built-in entity listeners (no automations needed), routine editor panel | L |
@@ -274,6 +310,11 @@ Catches ~90% of bugs before anything touches hardware:
 - **Audio validation** — oversize rejected, wrong type rejected, dedupe by sha256,
   slug generation.
 - **Lifecycle** — config flow, service registration, unload/reload leaks no tasks.
+- **Blueprints** — metadata loads via `Blueprint(..., AUTOMATION_BLUEPRINT_SCHEMA)` and
+  each blueprint is instantiated through the real `automation` component (discovery,
+  `input:` substitution, full trigger/condition/action validation). Assert the
+  resulting automation is **available** — a failed instantiation still creates the
+  entity, but as `unavailable`.
 
 Async timing (fades, cancellation) uses the `freezer` fixture /
 `async_fire_time_changed` — tests stay instant and deterministic, no real waits.
@@ -294,7 +335,14 @@ cleaned up.
 - Use the built-in **`demo:`** integration — virtual color-capable lights and media
   players, so fades/colors are visible with zero hardware.
 - Fake motion via **MQTT**: a `binary_sensor` on a state topic, toggled with
-  `mosquitto_pub` (docker service in the same compose file).
+  `mosquitto_pub` (docker service in the same compose file). **Not wired yet** — the
+  MQTT integration still needs adding once via the UI (Settings → Devices & services);
+  until then, trigger with any state change (e.g. a demo light or `input_boolean`).
+- Blueprints are mounted from the repo: `./blueprints:/config/blueprints`
+  (folder layout `automation/holiday_controller/*.yaml`). Note the mount hides HA's
+  stock `homeassistant/*` blueprints from the running container, **and** HA copies its
+  own bundled blueprints into the mounted folder — the stock paths
+  (`blueprints/{automation,script}/homeassistant/`) are therefore `.gitignore`d.
 - `logger: default: info / custom_components.holiday_controller: debug` to watch every
   fade frame, cancellation, and call latency.
 - Manual checks per phase via Developer Tools (Services/States): trigger motion →
@@ -321,7 +369,7 @@ HACS validation added at `v0.1.0` release.
 | 0 | CI green on a smoke test |
 | 1 | Calendar suite passes incl. DST/year-rollover |
 | 2 | Curve math + frame-count + cancellation tests; visual check on demo lights |
-| 3 | Condition truth table; blueprint passes hassfest |
+| 3 | Condition truth table; blueprints instantiate through HA's automation component (hassfest has no blueprint check) **and** load live on the dev instance |
 | 4 | Upload validation suite; real upload via Media panel on dev instance |
 | 5–6 | Card smoke tests + manual QA checklist |
 | 7 | Full suite + evening soak, logs clean |

@@ -43,6 +43,21 @@ trufflehog*.yaml
 # ------------------------------------------------------------------
 /config/
 
+# ------------------------------------------------------------------
+# Local AI/tool handoff notes — context docs, never commit
+# ------------------------------------------------------------------
+/HANDOFF.md
+*.handoff.md
+AI_CONTEXT.md
+
+# ------------------------------------------------------------------
+# Stock blueprints HA copies into the mounted dev blueprint folder
+# (docker-compose.dev.yml mounts ./blueprints → /config/blueprints)
+# ------------------------------------------------------------------
+/blueprints/script/homeassistant/
+/blueprints/automation/homeassistant/
+
+
 # Tool caches (CI pip cache, local runs)
 /.cache/
 

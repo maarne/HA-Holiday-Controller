@@ -171,3 +171,41 @@ def test_window_overnight_range() -> None:
     assert is_within_window(datetime(2026, 10, 31, 23, 30), win) is True
     assert is_within_window(datetime(2026, 11, 1, 1, 0), win) is True
     assert is_within_window(datetime(2026, 10, 31, 12, 0), win) is False
+
+
+def test_cross_year_span_ends_in_next_year() -> None:
+    """A span whose end is before its start crosses into the new year."""
+    h = Holiday(
+        id="xmas_ny",
+        name="Christmas & New Year",
+        date_rule=DateRule(
+            type="span", from_month=12, from_day=25, to_month=1, to_day=1
+        ),
+    )
+    occ = find_active_holiday([h], ref=datetime(2026, 12, 30, 12, 0))
+    assert occ is not None
+    assert occ.is_active is True
+    assert occ.start_date == date(2026, 12, 25)
+    assert occ.end_date == date(2027, 1, 1)
+
+
+def test_cross_year_span_active_on_new_years_day() -> None:
+    """January 1st still belongs to the previous year's span."""
+    h = Holiday(
+        id="xmas_ny",
+        name="Christmas & New Year",
+        date_rule=DateRule(
+            type="span", from_month=12, from_day=25, to_month=1, to_day=1
+        ),
+    )
+    occ = find_active_holiday([h], ref=datetime(2027, 1, 1, 9, 0))
+    assert occ is not None
+    assert occ.is_active is True
+    assert occ.start_date == date(2026, 12, 25)
+    assert occ.end_date == date(2027, 1, 1)
+
+    # January 2nd is outside again; the next occurrence starts in December.
+    occ = find_active_holiday([h], ref=datetime(2027, 1, 2, 9, 0))
+    assert occ is not None
+    assert occ.is_active is False
+    assert occ.start_date == date(2027, 12, 25)

@@ -173,3 +173,15 @@ stop:
       selector:
         entity:
           multiple: true
+
+run_routine:
+  fields:
+    routine_id:
+      required: true
+      example: porch_scare
+      selector:
+        text:
+    skip_conditions:
+      default: false
+      selector:
+        boolean:
