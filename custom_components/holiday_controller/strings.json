@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Holiday Automation Controller",
+        "description": "No setup options yet. In later phases you will add holidays, routines, and audio for this integration."
+      },
+      "import": {
+        "title": "Import YAML configuration",
+        "description": "Configuration found in configuration.yaml will be imported."
+      }
+    },
+    "abort": {
+      "already_configured": "Holiday Automation Controller is already configured.",
+      "single_instance_allowed": "Only a single instance is allowed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Holiday Automation Controller options",
+        "description": "Global behavior of the controller.",
+        "data": {
+          "fade_step_interval": "Fade step interval (seconds)"
+        },
+        "data_description": {
+          "fade_step_interval": "Time between light updates while a fade runs. Lower is smoother but busier for the radio; 0.15–0.3 s works for most bulbs."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Holiday Automation Controller is already configured."
+    }
+  }
+}

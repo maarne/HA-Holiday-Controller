@@ -1,0 +1,44 @@
+# Lint + validate + test on every push.
+# Note: the runner is enabled later (PLAN §6.4) — all three jobs also run locally
+# via scripts/lint.sh, scripts/hassfest.sh, and scripts/test.sh.
+
+stages:
+  - lint
+  - test
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  paths:
+    - .cache/pip/
+
+ruff:
+  stage: lint
+  image: python:3.14-slim
+  script:
+    - pip install --quiet ruff==0.17.1
+    - ruff check .
+    - ruff format --check .
+
+hassfest:
+  stage: lint
+  # The image's entrypoint discovers integrations from the current working
+  # directory ($CI_PROJECT_DIR on GitLab) — clear the entrypoint so our script
+  # line runs, then invoke the same entrypoint script the official action uses.
+  image:
+    name: ghcr.io/home-assistant/hassfest:latest
+    entrypoint: [""]
+  script:
+    - /usr/src/homeassistant/script/hassfest/docker/entrypoint.sh
+
+test:
+  stage: test
+  image: python:3.14-slim
+  script:
+    - pip install --quiet -r requirements_test.txt
+    # Coverage floor (--cov-fail-under=90) added in Phase 2 per PLAN §6.4
+    - >-
+      python -m pytest tests -vv
+      --cov=custom_components.holiday_controller
+      --cov-report=term-missing
