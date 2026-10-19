@@ -106,6 +106,24 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Tagging | Tagging `v0.1.0` is a manual, user-owned step (the assistant never commits or tags). |
 | Phase gate | **337 Python tests, 96.91% coverage; 20 frontend tests; ruff (59 files), hassfest (1 integration / 0 invalid) and the HACS checks green; dev-instance soak clean — 25 min / 40 iterations / 88 `holiday_controller` calls, 0 integration errors.** |
 
+### Post-v0.1.0 enhancements (one feature at a time)
+
+User-selected order: **1 → 2 → 3 → 9** from the proposed feature list.
+
+| Feature | Scope | Status |
+|---|---|---|
+| 1 — Holiday manager | Admin `list_holidays` / `save_holiday` / `delete_holiday`; sidebar Routines/Holidays tabs; full builder + raw JSON; immediate calendar updates | Complete; 378 Python tests / 97.28%, 30 frontend tests; lint/hassfest/HACS green; live create/edit/disable/restart/delete passed |
+| 2 — Sun-relative windows | Sunrise/sunset offsets for holiday windows; accurate boundary scheduling and tests | Next |
+| 3 — Routine cooldown | Rate limit separate invocations; existing native trigger `for:` support remains unchanged | Pending |
+| 9 — Calendar, events, statistics | HA calendar entity, routine lifecycle events, last-run/run-count reporting | Pending |
+
+Feature 1 decisions: mirror routine management's admin-only optional-response API,
+share the store lock, validate interactive saves strictly, preserve unrelated/unknown
+metadata and holiday ordering. Keep IDs stable; deletion does not rewrite routines.
+A deleted/disabled forced holiday evaluates inactive until an enabled selection is
+chosen or Auto is restored. No implicit fallback and no cancellation of already-running
+routines on calendar edits. Documentation lives in `docs/holidays.md` and the setup guide.
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user

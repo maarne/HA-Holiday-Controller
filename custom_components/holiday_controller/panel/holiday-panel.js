@@ -1,7 +1,7 @@
-/* Holiday Controller — visual routine editor panel.
+/* Holiday Controller — visual routine and holiday editor panel.
  * No runtime dependencies, build step, or external CDN. Backed entirely by the
- * integration's list_routines / save_routine / delete_routine / run_routine
- * actions, so it uses the exact same validation and execution path as YAML. */
+ * integration's holiday/routine management and run_routine actions. Interactive
+ * saves validate before persisting to the same store used by YAML import. */
 const DOMAIN = "holiday_controller";
 
 const el = (tag, text, className) => {
@@ -147,6 +147,13 @@ const ACTION_SPECS = {
 };
 
 const POLICY_LABELS = { interrupt: "Interrupt (restart)", skip: "Skip if running", queue: "Queue behind" };
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DATE_FIELDS = {
+  fixed: [number("month", "Month", { min: 1, max: 12 }), number("day", "Day", { min: 1, max: 31 })],
+  nth_weekday: [number("month", "Month", { min: 1, max: 12 }), number("nth", "Occurrence (1–5)", { min: 1, max: 5 }), select("weekday", "Weekday", WEEKDAYS)],
+  span: [number("from_month", "Start month", { min: 1, max: 12 }), number("from_day", "Start day", { min: 1, max: 31 }), number("to_month", "End month", { min: 1, max: 12 }), number("to_day", "End day", { min: 1, max: 31 })],
+  relative: [number("month", "Base month", { min: 1, max: 12 }), number("day", "Base day", { min: 1, max: 31 }), number("offset_days", "Offset (days)", { min: -366, max: 366 })],
+};
 
 class HolidayPanel extends HTMLElement {
   constructor() {
@@ -160,6 +167,9 @@ class HolidayPanel extends HTMLElement {
     this._message = null;
     this._built = false;
     this._raw = {};
+    this._view = "routines";
+    this._holidayEntries = [];
+    this._holidayRawArea = null;
   }
 
   set hass(hass) {
@@ -189,6 +199,7 @@ class HolidayPanel extends HTMLElement {
       label { display:block; font-size: .85rem; color: var(--secondary-text-color); margin: 10px 0 4px; }
       input, select, textarea, button { font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color, #f2f2f2); border: 1px solid var(--divider-color, #ddd); border-radius: 8px; padding: 8px; box-sizing: border-box; }
       input, select, textarea { width: 100%; }
+      input[type="checkbox"] { width: auto; }
       textarea { min-height: 90px; font-family: ui-monospace, monospace; font-size: .85rem; }
       button { cursor: pointer; }
       button.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
@@ -211,8 +222,23 @@ class HolidayPanel extends HTMLElement {
       .empty { padding: 24px; text-align:center; color: var(--secondary-text-color); }
     `;
     const wrap = el("div", undefined, "wrap");
-    this._title = el("h1", "Holiday Controller · Routines");
+    this._title = el("h1", "Holiday Controller");
     wrap.append(this._title);
+    const tabs = el("div", undefined, "row");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Controller editors");
+    this._tabs = {};
+    for (const view of ["routines", "holidays"]) {
+      const button = el("button", view === "routines" ? "Routines" : "Holidays");
+      button.type = "button";
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", String(view === this._view));
+      button.className = view === this._view ? "primary" : "";
+      button.addEventListener("click", () => this._switchView(view));
+      this._tabs[view] = button;
+      tabs.append(button);
+    }
+    wrap.append(tabs);
     this._msg = el("div", undefined, "msg");
     this._msg.hidden = true;
     wrap.append(this._msg);
@@ -220,9 +246,18 @@ class HolidayPanel extends HTMLElement {
     const left = el("div", undefined, "card");
     this._newBtn = el("button", "＋ New routine", "primary");
     this._newBtn.type = "button";
-    this._newBtn.addEventListener("click", () => this._newRoutine());
+    this._newBtn.addEventListener("click", () => this._view === "holidays" ? this._newHoliday() : this._newRoutine());
+    const refresh = el("button", "Refresh");
+    refresh.type = "button";
+    refresh.addEventListener("click", () => {
+      if (!this._draft || window.confirm("Refresh and discard unsaved changes?")) {
+        this._draft = null;
+        this._holidayRawArea = null;
+        this._reload();
+      }
+    });
     this._list = el("div");
-    left.append(this._newBtn, this._list);
+    left.append(this._newBtn, refresh, this._list);
     this._editor = el("div", undefined, "card");
     cols.append(left, this._editor);
     wrap.append(cols);
@@ -236,9 +271,11 @@ class HolidayPanel extends HTMLElement {
   async _reload() {
     if (!this._hass || this._loading) return;
     this._loading = true;
-    this._setMessage(null);
     try {
-      const result = await this._call("list_routines", {});
+      const [result, holidayResult] = await Promise.all([
+        this._call("list_routines", {}), this._call("list_holidays", {}),
+      ]);
+      this._holidayEntries = holidayResult?.holidays || [];
       this._data = {
         routines: result?.routines || [],
         holidays: result?.holidays || [],
@@ -246,7 +283,7 @@ class HolidayPanel extends HTMLElement {
         audio: result?.audio || [],
         policies: result?.policies || ["interrupt", "skip", "queue"],
       };
-      if (this._selected && !this._data.routines.some((r) => r.id === this._selected)) {
+      if (this._selected && !this._entries().some((r) => r.id === this._selected)) {
         this._selected = null;
         this._draft = null;
       }
@@ -261,8 +298,43 @@ class HolidayPanel extends HTMLElement {
   }
 
   _applySelected() {
-    const entry = this._data.routines.find((r) => r.id === this._selected);
-    if (entry) this._draft = this._clone(entry.definition);
+    const entry = this._entries().find((r) => r.id === this._selected);
+    if (entry) this._draft = this._view === "holidays"
+      ? this._holidayDefinition(entry.definition) : this._clone(entry.definition);
+    this._holidayRawArea = null;
+    this._paletteMode = null;
+  }
+
+  _entries() {
+    return this._view === "holidays" ? this._holidayEntries : this._data.routines;
+  }
+
+  _switchView(view) {
+    if (view === this._view) return;
+    if (this._draft && !window.confirm("Switch editor and discard unsaved changes?")) return;
+    this._view = view;
+    this._selected = null;
+    this._draft = null;
+    this._raw = {};
+    this._holidayRawArea = null;
+    for (const [key, button] of Object.entries(this._tabs)) {
+      button.setAttribute("aria-selected", String(key === view));
+      button.className = key === view ? "primary" : "";
+    }
+    this._newBtn.textContent = view === "holidays" ? "＋ New holiday" : "＋ New routine";
+    this._setMessage(null);
+    this._renderList();
+    this._renderEditor();
+  }
+
+  _newHoliday() {
+    this._setMessage(null);
+    this._selected = null;
+    this._holidayRawArea = null;
+    this._paletteMode = null;
+    this._draft = { id: "", name: "", enabled: true, date: { type: "fixed", month: 10, day: 31 } };
+    this._renderList();
+    this._renderEditor();
   }
 
   _newRoutine() {
@@ -274,6 +346,7 @@ class HolidayPanel extends HTMLElement {
   }
 
   _selectRoutine(id) {
+    this._setMessage(null);
     this._selected = id;
     this._raw = {};
     this._applySelected();
@@ -298,14 +371,14 @@ class HolidayPanel extends HTMLElement {
   _renderList() {
     if (!this._list) return;
     this._list.replaceChildren();
-    if (!this._data.routines.length) {
-      this._list.append(el("p", "No routines yet. Create one to get started.", "muted"));
+    if (!this._entries().length) {
+      this._list.append(el("p", `No ${this._view} yet. Create one to get started.`, "muted"));
       return;
     }
-    for (const routine of this._data.routines) {
+    for (const routine of this._entries()) {
       const button = el("button", undefined, "routine-btn");
       button.type = "button";
-      const suffix = !routine.valid ? " (invalid)" : routine.busy ? " — running" : "";
+      const suffix = !routine.valid ? " (invalid)" : routine.enabled === false ? " — disabled" : routine.busy ? " — running" : "";
       button.textContent = `${routine.name || routine.id}${suffix}`;
       button.setAttribute("aria-pressed", String(routine.id === this._selected));
       button.addEventListener("click", () => this._selectRoutine(routine.id));
@@ -316,6 +389,7 @@ class HolidayPanel extends HTMLElement {
   _renderEditor() {
     if (!this._editor) return;
     this._editor.replaceChildren();
+    if (this._view === "holidays") return this._renderHolidayEditor();
     if (!this._draft) {
       this._editor.append(el("div", "Select a routine to edit, or create a new one.", "empty"));
       return;
@@ -502,6 +576,116 @@ class HolidayPanel extends HTMLElement {
 
   /* ------------------------------------------------------- field widgets */
 
+  _holidayDefinition(value) {
+    const draft = this._clone(value);
+    if (!draft || typeof draft !== "object" || Array.isArray(draft)) return draft;
+    if (typeof draft.date === "string") {
+      const fixed = /^(\d{1,2})-(\d{1,2})$/.exec(draft.date.trim());
+      const nth = /^(\d{1,2}) (first|second|third|fourth|fifth)-(mon|tue|wed|thu|fri|sat|sun)$/i.exec(draft.date.trim());
+      if (fixed) draft.date = { type: "fixed", month: Number(fixed[1]), day: Number(fixed[2]) };
+      else if (nth) draft.date = { type: "nth_weekday", month: Number(nth[1]), nth: ["first", "second", "third", "fourth", "fifth"].indexOf(nth[2].toLowerCase()) + 1, weekday: nth[3].toLowerCase() };
+    }
+    if (draft.date && typeof draft.date === "object") {
+      draft.date.type ||= "fixed";
+      if (draft.date.type === "nth_weekday") draft.date.month ??= 1;
+      if (typeof draft.date.weekday === "number") draft.date.weekday = WEEKDAYS[draft.date.weekday];
+    }
+    const hours = draft.active_window ?? draft.active_hours;
+    if (hours && typeof hours === "object" && hours.start && hours.end) {
+      draft.active_hours = `${hours.start}-${hours.end}`;
+      delete draft.active_window;
+    }
+    if (Array.isArray(draft.weekdays)) draft.weekdays = draft.weekdays.map(day => typeof day === "number" ? WEEKDAYS[day] : day);
+    return draft;
+  }
+
+  _renderHolidayEditor() {
+    if (this._draft === null) {
+      this._editor.append(el("div", "Select a holiday to edit, or create a new one.", "empty"));
+      return;
+    }
+    const draft = this._draft;
+    this._holidayRawArea = null;
+    const guided = draft && typeof draft === "object" && !Array.isArray(draft);
+    const put = (key, value) => { if (isEmpty(value)) delete draft[key]; else draft[key] = value; };
+    const fields = el("div");
+    if (guided) {
+      fields.append(this._field(text("name", "Name", { required: true }), draft, value => { draft.name = value; }));
+      const idField = this._field(text("id", "ID (auto from name)", { hint: "Stable identifier used by routines. Existing IDs cannot be changed here." }), draft, value => { draft.id = value; });
+      idField.children[1].disabled = Boolean(this._selected);
+      fields.append(idField);
+      fields.append(this._field(boolean("enabled", "Enabled"), { enabled: draft.enabled !== false }, value => { draft.enabled = value; }));
+      fields.append(el("h2", "Date rule"));
+      const date = draft.date;
+      const type = date?.type;
+      fields.append(this._field(select("type", "Rule type", Object.keys(DATE_FIELDS)), { type: type || "" }, value => {
+        const defaults = { fixed: { month: 10, day: 31 }, nth_weekday: { month: 11, nth: 4, weekday: "thu" }, span: { from_month: 12, from_day: 24, to_month: 1, to_day: 2 }, relative: { month: 12, day: 25, offset_days: 1 } };
+        draft.date = { type: value, ...defaults[value] };
+        this._renderEditor();
+      }));
+      if (DATE_FIELDS[type]) {
+        for (const field of DATE_FIELDS[type]) fields.append(this._field({ step: 1, required: true, ...field }, date, value => {
+          if (isEmpty(value)) delete date[field.key]; else date[field.key] = value;
+        }));
+      } else fields.append(el("p", "Choose a date-rule type, or repair the definition using JSON below.", "hint"));
+      fields.append(el("h2", "Active window (optional)"));
+      fields.append(this._field(text("active_hours", "Hours", { hint: "HH:MM-HH:MM (overnight supported); leave blank for all day." }), draft, value => put("active_hours", value)));
+      fields.append(this._field(list("weekdays", "Weekdays", { hint: "mon,tue,wed,thu,fri,sat,sun; leave blank for every day." }), draft, value => put("weekdays", value)));
+      fields.append(el("h2", "Appearance (optional)"));
+      const paletteMode = this._paletteMode || (Array.isArray(draft.palette) ? "colors" : draft.palette ? "reference" : "none");
+      fields.append(this._field(select("palette_mode", "Palette mode", ["none", "reference", "colors"]), { palette_mode: paletteMode }, value => {
+        if (value === "none") delete draft.palette;
+        else draft.palette = value === "colors" ? [] : "";
+        // Keep the chosen empty mode through the re-render.
+        this._paletteMode = value;
+        this._renderEditor();
+      }));
+      const mode = paletteMode;
+      if (mode !== "none") fields.append(this._field(mode === "colors" ? list("palette", "Colors", { hint: "Color names or #hex, comma-separated." }) : { key: "palette", label: "Palette ID", kind: "palette" }, draft, value => put("palette", value)));
+      fields.append(this._field(entities("scene", "Scene", ["scene"]), draft, value => put("scene", value)));
+      fields.append(el("p", "Palette is used by routine fades. Scene is stored as metadata; saving does not activate it.", "hint"));
+      this._editor.append(fields);
+    }
+    const rawBox = el("div");
+    const toggle = el("button", "Edit as JSON");
+    toggle.type = "button";
+    const showRaw = () => {
+      fields.hidden = true;
+      toggle.hidden = true;
+      const area = el("textarea");
+      area.setAttribute("aria-label", "Holiday definition JSON");
+      area.value = JSON.stringify(this._draft, null, 2);
+      this._holidayRawArea = area;
+      const apply = el("button", "Apply JSON");
+      apply.type = "button";
+      apply.addEventListener("click", () => {
+        try {
+          this._draft = this._holidayDefinition(JSON.parse(area.value));
+          this._paletteMode = null;
+          this._renderEditor();
+          this._setMessage(null);
+        } catch (error) { this._setMessage(`Invalid JSON: ${error.message}`, true); }
+      });
+      rawBox.replaceChildren(area, apply);
+    };
+    toggle.addEventListener("click", showRaw);
+    this._editor.append(toggle, rawBox);
+    if (!guided) showRaw();
+    const toolbar = el("div", undefined, "toolbar");
+    const save = el("button", "Save holiday", "primary");
+    save.type = "button";
+    save.addEventListener("click", () => this._save());
+    const revert = el("button", "Revert");
+    revert.type = "button";
+    revert.addEventListener("click", () => this._selected ? this._selectRoutine(this._selected) : this._newHoliday());
+    const remove = el("button", "Delete holiday", "danger");
+    remove.type = "button";
+    remove.disabled = !this._selected;
+    remove.addEventListener("click", () => this._delete());
+    toolbar.append(save, revert, remove);
+    this._editor.append(toolbar);
+  }
+
   _field(field, params, onChange) {
     const wrap = el("div");
     wrap.append(el("label", field.label + (field.required ? " *" : "")));
@@ -551,6 +735,7 @@ class HolidayPanel extends HTMLElement {
         const parts = input.value.split(",").map((p) => p.trim()).filter(Boolean);
         onChange(parts.length > 1 ? parts : parts[0]);
       });
+      input.setAttribute("aria-label", field.label);
       wrap.append(input, datalist);
       if (field.hint) wrap.append(el("p", field.hint, "hint"));
       return wrap;
@@ -570,6 +755,7 @@ class HolidayPanel extends HTMLElement {
       }));
       input.setAttribute("list", id);
       input.addEventListener("change", () => onChange(input.value));
+      input.setAttribute("aria-label", field.label);
       wrap.append(input, datalist);
       return wrap;
     } else if (field.kind === "list") {
@@ -592,6 +778,7 @@ class HolidayPanel extends HTMLElement {
       input.value = value === undefined || value === null ? "" : String(value);
       input.addEventListener("change", () => onChange(input.value));
     }
+    input.setAttribute("aria-label", field.label);
     wrap.append(input);
     if (field.hint) wrap.append(el("p", field.hint, "hint"));
     return wrap;
@@ -690,7 +877,9 @@ class HolidayPanel extends HTMLElement {
   }
 
   _payload() {
-    const draft = this._clone(this._draft);
+    const draft = this._view === "holidays" && this._holidayRawArea
+      ? JSON.parse(this._holidayRawArea.value) : this._clone(this._draft);
+    if (!draft || typeof draft !== "object" || Array.isArray(draft)) throw new Error("Definition must be an object.");
     draft.name = (draft.name || "").trim();
     draft.id = (draft.id || "").trim() || slug(draft.name);
     return draft;
@@ -698,14 +887,13 @@ class HolidayPanel extends HTMLElement {
 
   async _save() {
     if (!this._hass) return null;
-    const payload = this._payload();
-    if (!payload.id) {
-      this._setMessage("Give the routine a name or an ID.", true);
-      return null;
-    }
     try {
-      const result = await this._call("save_routine", { routine: payload });
-      const savedId = result?.routine?.id || payload.id;
+      const payload = this._payload();
+      const kind = this._view === "holidays" ? "holiday" : "routine";
+      if (!payload.id) throw new Error(`Give the ${kind} a name or an ID.`);
+      if (kind === "holiday" && this._selected && payload.id !== this._selected) throw new Error("Keep the existing holiday ID to preserve routine references.");
+      const result = await this._call(`save_${kind}`, { [kind]: payload });
+      const savedId = result?.[kind]?.id || payload.id;
       this._selected = savedId;
       this._setMessage(`Saved “${payload.name || savedId}”.`);
       await this._reload();
@@ -730,12 +918,14 @@ class HolidayPanel extends HTMLElement {
 
   async _delete() {
     if (!this._selected) return;
-    if (!window.confirm(`Delete routine “${this._selected}”?`)) return;
+    const kind = this._view === "holidays" ? "holiday" : "routine";
+    const warning = kind === "holiday" ? " Routines are not deleted; conditions referencing this holiday will no longer match." : "";
+    if (!window.confirm(`Delete ${kind} “${this._selected}”?${warning}`)) return;
     try {
-      await this._call("delete_routine", { routine_id: this._selected });
+      await this._call(`delete_${kind}`, { [`${kind}_id`]: this._selected });
       this._selected = null;
       this._draft = null;
-      this._setMessage("Routine deleted.");
+      this._setMessage(`${kind === "holiday" ? "Holiday" : "Routine"} deleted.`);
       await this._reload();
     } catch (error) {
       this._setMessage(error?.message || String(error), true);

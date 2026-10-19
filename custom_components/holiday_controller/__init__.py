@@ -201,7 +201,7 @@ async def async_unload_entry(
 
 
 async def _async_register_panel(hass: HomeAssistant) -> None:
-    """Register the visual routine editor in the sidebar (admin only, once)."""
+    """Register the holiday/routine editor in the sidebar (admin only, once)."""
     if frontend.async_panel_exists(hass, PANEL_URL_PATH):
         return
     # Cache-bust the module so an integration update is picked up without a

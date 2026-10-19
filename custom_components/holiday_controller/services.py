@@ -23,12 +23,15 @@ from .const import (
     MAX_FADE_STEP_INTERVAL,
     MIN_FADE_STEP_INTERVAL,
     OVERRIDE_MODES,
+    SERVICE_DELETE_HOLIDAY,
     SERVICE_DELETE_ROUTINE,
     SERVICE_FADE,
+    SERVICE_LIST_HOLIDAYS,
     SERVICE_LIST_ROUTINES,
     SERVICE_PLAY_SOUND,
     SERVICE_RUN_ROUTINE,
     SERVICE_RUN_SEQUENCE,
+    SERVICE_SAVE_HOLIDAY,
     SERVICE_SAVE_ROUTINE,
     SERVICE_SET_VOLUME,
     SERVICE_STOP,
@@ -36,7 +39,12 @@ from .const import (
 )
 from .models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES
 from .palettes import fade_with_palette, prepare_steps
-from .parsers import canonical_routine, stored_routine_id
+from .parsers import (
+    canonical_holiday,
+    canonical_routine,
+    stored_holiday_id,
+    stored_routine_id,
+)
 from .runtime import async_execute_routine, ensure_enabled, get_coordinator, get_engine
 from .triggers import normalize_triggers
 
@@ -125,6 +133,10 @@ RUN_SEQUENCE_SCHEMA = vol.Schema(
 SAVE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine"): dict})
 
 DELETE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine_id"): cv.string})
+
+SAVE_HOLIDAY_SCHEMA = vol.Schema({vol.Required("holiday"): dict})
+
+DELETE_HOLIDAY_SCHEMA = vol.Schema({vol.Required("holiday_id"): cv.string})
 
 
 async def _async_handle_fade(call: ServiceCall) -> None:
@@ -286,6 +298,75 @@ async def _async_handle_delete_routine(call: ServiceCall) -> dict[str, Any]:
     return {"deleted": routine_id}
 
 
+async def _async_handle_list_holidays(call: ServiceCall) -> dict[str, Any]:
+    """Return stored holidays (raw + parsed state) and palettes for the editor."""
+    coordinator = get_coordinator(call.hass)
+    data = coordinator.data or {}
+    parsed = {holiday.id: holiday for holiday in data.get("holidays", [])}
+    holidays = []
+    for item in (data.get("stored") or {}).get("holidays") or []:
+        holiday_id = stored_holiday_id(item)
+        holiday = parsed.get(holiday_id) if holiday_id else None
+        valid = holiday is not None
+        if valid:
+            try:
+                canonical_holiday(item)
+            except TypeError, ValueError, OverflowError:
+                valid = False
+        name = holiday.name if holiday else None
+        if name is None and isinstance(item, Mapping):
+            name = item.get("name")
+        if holiday is not None:
+            enabled = holiday.enabled
+        elif isinstance(item, Mapping):
+            enabled = item.get("enabled", True) is not False
+        else:
+            enabled = True
+        holidays.append(
+            {
+                "id": holiday_id or "",
+                "name": name or holiday_id or "",
+                "enabled": bool(enabled),
+                "valid": valid,
+                "definition": dict(item) if isinstance(item, Mapping) else item,
+            }
+        )
+    return {
+        "holidays": holidays,
+        "palettes": [
+            {"id": palette.id, "name": palette.name, "colors": list(palette.colors)}
+            for palette in data.get("palettes", [])
+        ],
+    }
+
+
+async def _async_handle_save_holiday(call: ServiceCall) -> dict[str, Any]:
+    """Validate and persist a holiday definition from the visual editor."""
+    coordinator = get_coordinator(call.hass)
+    raw = call.data["holiday"]
+    if not isinstance(raw, Mapping):
+        raise ServiceValidationError("'holiday' must be a mapping")
+    try:
+        canonical = canonical_holiday(raw)
+    except (TypeError, ValueError) as err:
+        raise ServiceValidationError(f"Invalid holiday: {err}") from err
+    saved = await coordinator.async_save_holiday(canonical)
+    return {"holiday": saved}
+
+
+async def _async_handle_delete_holiday(call: ServiceCall) -> dict[str, Any]:
+    """Delete a stored holiday by id."""
+    coordinator = get_coordinator(call.hass)
+    holiday_id = str(call.data["holiday_id"])
+    try:
+        deleted = await coordinator.async_delete_holiday(holiday_id)
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+    if not deleted:
+        raise ServiceValidationError(f"Unknown holiday {holiday_id!r}")
+    return {"deleted": holiday_id}
+
+
 async def _async_handle_controls(call: ServiceCall) -> None:
     try:
         if call.service == "set_override":
@@ -382,5 +463,30 @@ def async_setup_actions(hass: HomeAssistant) -> None:
         SERVICE_DELETE_ROUTINE,
         _async_handle_delete_routine,
         schema=DELETE_ROUTINE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    # Holiday editing mirrors the routine trio (administrator only).
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_LIST_HOLIDAYS,
+        _async_handle_list_holidays,
+        schema=vol.Schema({}, extra=vol.ALLOW_EXTRA),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_SAVE_HOLIDAY,
+        _async_handle_save_holiday,
+        schema=SAVE_HOLIDAY_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_DELETE_HOLIDAY,
+        _async_handle_delete_holiday,
+        schema=DELETE_HOLIDAY_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )

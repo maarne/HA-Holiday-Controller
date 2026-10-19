@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Holiday manager** — Holidays/Routines tabs in the sidebar, with a full holiday
+  builder (fixed/nth-weekday/span/relative dates, enabled flag, hours, weekdays,
+  palette, scene) and whole-definition JSON editing. Changes apply without restart.
+- Admin-only `list_holidays`, `save_holiday`, and `delete_holiday` services, with
+  validated writes and shared storage locking. Existing YAML-imported holidays are
+  editable; UI-only setups no longer require YAML to populate their calendar.
+
 ## [0.1.0] - 2026-10-19
 
 Initial release. Requires Home Assistant **2026.10** or newer.

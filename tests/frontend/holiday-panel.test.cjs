@@ -69,6 +69,11 @@ const RESPONSE = {
   audio: [{ id: "boo", name: "Boo", default_volume: 0.5 }],
   policies: ["interrupt", "skip", "queue"],
 };
+const HOLIDAY_RESPONSE = {
+  holidays: [{ id: "halloween", name: "Halloween", enabled: true, valid: true,
+    definition: { id: "halloween", name: "Halloween", date: "10-31", enabled: true, palette: "spooky" } }],
+  palettes: RESPONSE.palettes,
+};
 
 async function flush() {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
@@ -91,6 +96,9 @@ async function setup(overrides = {}) {
     async callService(domain, service, data, target, notify, returnResponse) {
       calls.push([service, data, returnResponse]);
       if (service === "list_routines") return { response: RESPONSE };
+      if (service === "list_holidays") return { response: HOLIDAY_RESPONSE };
+      if (service === "save_holiday") return { response: { holiday: data.holiday } };
+      if (service === "delete_holiday") return { response: { deleted: data.holiday_id } };
       if (service === "save_routine") return { response: { routine: data.routine } };
       if (service === "delete_routine") return { response: { deleted: data.routine_id } };
       return { response: {} };
@@ -227,4 +235,148 @@ test("save & run also triggers run_routine", async () => {
   assert.ok(run);
   // run_routine does not support a response, so it must be requested without one.
   assert.equal(run[2], false);
+});
+
+test("holidays tab lists holidays and loads guided dates from imported strings", async () => {
+  const { panel } = await setup();
+  panel._switchView("holidays");
+  assert.equal(panel._tabs.holidays.attributes["aria-selected"], "true");
+  assert.equal(panel._newBtn.textContent, "＋ New holiday");
+  panel._list.children[0].listeners.click();
+  assert.deepEqual(plain(panel._draft.date), { type: "fixed", month: 10, day: 31 });
+  assert.equal(panel._draft.palette, "spooky");
+});
+
+test("holiday codec preserves metadata and normalizes nth weekdays and windows", async () => {
+  const { panel } = await setup();
+  const draft = panel._holidayDefinition({ name: "Test", date: "11 fourth-thu", active_window: { start: "17:00:10", end: "02:00" }, weekdays: [0, "fri"], metadata: { extra: true } });
+  assert.deepEqual(plain(draft.date), { type: "nth_weekday", month: 11, nth: 4, weekday: "thu" });
+  assert.equal(draft.active_hours, "17:00:10-02:00");
+  assert.equal(draft.active_window, undefined);
+  assert.deepEqual(plain(draft.weekdays), ["mon", "fri"]);
+  assert.deepEqual(plain(draft.metadata), { extra: true });
+  assert.equal(panel._holidayDefinition({ date: { type: "nth_weekday", weekday: 0 } }).date.weekday, "mon");
+});
+
+function descendants(node) {
+  return [node, ...(node.children || []).flatMap(descendants)];
+}
+
+function fieldInput(panel, label) {
+  return descendants(panel._editor).find(node => node.children?.[0]?.tagName === "label" && node.children[0].textContent.startsWith(label)).children[1];
+}
+
+test("all four holiday rule builders persist their fields", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  for (const type of ["fixed", "nth_weekday", "span", "relative"]) {
+    panel._newHoliday();
+    const name = fieldInput(panel, "Name");
+    name.value = "New holiday";
+    name.listeners.change();
+    const selector = fieldInput(panel, "Rule type");
+    selector.value = type;
+    selector.listeners.change();
+    assert.equal(panel._draft.date.type, type);
+    assert.ok(await panel._save());
+    const save = calls.filter(([service]) => service === "save_holiday").at(-1);
+    assert.equal(save[1].holiday.date.type, type);
+    assert.equal(save[1].holiday.id, "new_holiday");
+    assert.equal(save[2], true);
+  }
+});
+
+test("holiday palette mode and enabled checkbox survive re-render and save", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  panel._newHoliday();
+  panel._draft.name = "Colors";
+  let input = fieldInput(panel, "Palette mode");
+  input.value = "colors";
+  input.listeners.change();
+  assert.equal(fieldInput(panel, "Palette mode").value, "colors");
+  input = fieldInput(panel, "Colors");
+  input.value = "orange, purple";
+  input.listeners.change();
+  input = fieldInput(panel, "Enabled");
+  input.checked = false;
+  input.listeners.change();
+  await panel._save();
+  const saved = calls.find(([service]) => service === "save_holiday")[1].holiday;
+  assert.deepEqual(plain(saved.palette), ["orange", "purple"]);
+  assert.equal(saved.enabled, false);
+});
+
+test("holiday raw JSON is saved directly and malformed JSON blocks save", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  panel._newHoliday();
+  descendants(panel._editor).find(node => node.textContent === "Edit as JSON").listeners.click();
+  panel._holidayRawArea.value = JSON.stringify({ name: "Raw holiday", date: "12-25", metadata: { test: true } });
+  assert.equal(await panel._save(), "raw_holiday");
+  assert.deepEqual(plain(calls.find(([service]) => service === "save_holiday")[1].holiday.metadata), { test: true });
+  panel._newHoliday();
+  descendants(panel._editor).find(node => node.textContent === "Edit as JSON").listeners.click();
+  panel._holidayRawArea.value = "{broken";
+  const count = calls.length;
+  assert.equal(await panel._save(), null);
+  assert.equal(calls.length, count);
+  assert.ok(panel._msg.className.includes("error"));
+});
+
+test("existing holiday IDs are stable and deletion uses holiday service", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  panel._selectRoutine("halloween");
+  assert.equal(fieldInput(panel, "ID").disabled, true);
+  panel._draft.id = "renamed";
+  assert.equal(await panel._save(), null);
+  assert.ok(panel._msg.textContent.includes("existing holiday ID"));
+  await panel._delete();
+  assert.ok(calls.some(([service, data]) => service === "delete_holiday" && data.holiday_id === "halloween"));
+  assert.equal(panel._selected, null);
+});
+
+test("switching tabs does not carry a holiday draft into routine services", async () => {
+  const { panel } = await setup();
+  panel._switchView("holidays");
+  panel._newHoliday();
+  panel._switchView("routines");
+  assert.equal(panel._draft, null);
+  assert.equal(panel._newBtn.textContent, "＋ New routine");
+  assert.equal(panel._list.children[0].textContent, "Motion");
+});
+
+test("holiday name markup and disabled status are rendered as text", async () => {
+  const { panel } = await setup();
+  panel._holidayEntries = [{ id: "x", name: "<img src=x onerror=alert(1)>", valid: true, enabled: false }];
+  panel._switchView("holidays");
+  const button = panel._list.children[0];
+  assert.equal(button.textContent, "<img src=x onerror=alert(1)> — disabled");
+  assert.equal(button.children.length, 0);
+});
+
+test("refresh fetches holidays again without losing the selected holiday", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  panel._selectRoutine("halloween");
+  panel._draft.name = "Unsaved name";
+  const button = descendants(panel.shadowRoot).find(node => node.textContent === "Refresh");
+  button.listeners.click();
+  await flush();
+  assert.equal(panel._selected, "halloween");
+  assert.equal(panel._draft.name, "Halloween");
+  assert.equal(calls.filter(([service]) => service === "list_holidays").length, 2);
+});
+
+test("holiday service rejection preserves draft and shows the error safely", async () => {
+  const { panel } = await setup();
+  panel._switchView("holidays");
+  panel._newHoliday();
+  panel._draft.name = "Bad window";
+  panel._draft.active_hours = "sunset-22:00";
+  panel._hass.callService = async () => { throw new Error("Invalid holiday window"); };
+  assert.equal(await panel._save(), null);
+  assert.equal(panel._draft.active_hours, "sunset-22:00");
+  assert.equal(panel._msg.textContent, "Invalid holiday window");
 });

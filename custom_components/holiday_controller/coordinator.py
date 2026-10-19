@@ -19,7 +19,13 @@ from homeassistant.util import dt as dt_util
 from .calendar import HolidayOccurrence, find_active_holiday, is_within_window
 from .const import DATA_ENGINE, DOMAIN, OVERRIDE_MODES, UPDATE_INTERVAL_SECONDS
 from .palettes import palettes_from_list
-from .parsers import canonical_routine, parse_stored, stored_routine_id
+from .parsers import (
+    canonical_holiday,
+    canonical_routine,
+    parse_stored,
+    stored_holiday_id,
+    stored_routine_id,
+)
 from .store import HolidayStore, async_finish_transaction
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,10 +146,11 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Return current state — parse the store and evaluate the calendar."""
-        stored = await self.store.async_load()
-        data = self._evaluate(stored)
-        self._schedule_boundary_refresh(data)
-        return data
+        async with self._store_lock:
+            stored = await self.store.async_load()
+            data = self._evaluate(stored)
+            self._schedule_boundary_refresh(data)
+            return data
 
     # ------------------------------------------------------------------
     # Routine editing (Phase 6 visual editor backend)
@@ -191,6 +198,70 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stored["routines"] = kept
             await self.store.async_save(stored)
             self.async_set_updated_data(self._evaluate(stored))
+            return True
+
+    # ------------------------------------------------------------------
+    # Holiday editing (visual editor calendar side)
+    # ------------------------------------------------------------------
+
+    async def async_save_holiday(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist one holiday (replacing any same-id one) and republish."""
+        return await async_finish_transaction(self._async_save_holiday(dict(raw)))
+
+    async def _async_save_holiday(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        async with self._store_lock:
+            if self._closing:
+                raise ValueError("Controller is unloading")
+            canonical = canonical_holiday(raw)
+            stored = dict(await self.store.async_load() or {})
+            holidays = []
+            replaced = False
+            for item in stored.get("holidays") or []:
+                if (stored_holiday_id(item) or "").lower() == canonical["id"].lower():
+                    if not replaced:
+                        # IDs are references (including the force-on selection),
+                        # so a case-insensitive match must retain stored spelling.
+                        canonical["id"] = stored_holiday_id(item)
+                        holidays.append(canonical)
+                        replaced = True
+                else:
+                    holidays.append(item)
+            if not replaced:
+                holidays.append(canonical)
+            stored["holidays"] = holidays
+            await self.store.async_save(stored)
+            data = self._evaluate(stored)
+            self._schedule_boundary_refresh(data)
+            self.async_set_updated_data(data)
+            return canonical
+
+    async def async_delete_holiday(self, holiday_id: str) -> bool:
+        """Delete a holiday by id; returns False when it was not present."""
+        return await async_finish_transaction(self._async_delete_holiday(holiday_id))
+
+    async def _async_delete_holiday(self, holiday_id: str) -> bool:
+        async with self._store_lock:
+            if self._closing:
+                raise ValueError("Controller is unloading")
+            wanted = holiday_id.strip().lower()
+            if not wanted:
+                raise ValueError("holiday_id must be a non-empty string")
+            stored = dict(await self.store.async_load() or {})
+            holidays = list(stored.get("holidays") or [])
+            kept = [
+                item
+                for item in holidays
+                if (stored_holiday_id(item) or "").lower() != wanted
+            ]
+            if len(kept) == len(holidays):
+                return False
+            stored["holidays"] = kept
+            await self.store.async_save(stored)
+            # Preserve the override selection. A deleted/disabled forced holiday
+            # evaluates inactive; never silently force a different holiday on.
+            data = self._evaluate(stored)
+            self._schedule_boundary_refresh(data)
+            self.async_set_updated_data(data)
             return True
 
     # ------------------------------------------------------------------

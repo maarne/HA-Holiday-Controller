@@ -227,6 +227,25 @@ delete_routine:
       selector:
         text:
 
+list_holidays:
+  fields: {}
+
+save_holiday:
+  fields:
+    holiday:
+      required: true
+      example: '{"id": "halloween", "name": "Halloween", "date": "10-31", "active_hours": "17:00-22:00", "weekdays": ["fri", "sat"], "enabled": true}'
+      selector:
+        object:
+
+delete_holiday:
+  fields:
+    holiday_id:
+      required: true
+      example: halloween
+      selector:
+        text:
+
 upload_audio:
   fields:
     file_id:

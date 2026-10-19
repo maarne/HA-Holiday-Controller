@@ -260,6 +260,25 @@
       "fields": {
         "routine_id": {"name": "Routine ID", "description": "ID of the routine to delete."}
       }
+    },
+    "list_holidays": {
+      "name": "List holidays",
+      "description": "Returns stored holiday definitions plus palettes for the visual editor. Administrator only.",
+      "fields": {}
+    },
+    "save_holiday": {
+      "name": "Save holiday",
+      "description": "Create or replace a holiday by id, validating its date rule and active window. The calendar updates immediately. Administrator only.",
+      "fields": {
+        "holiday": {"name": "Holiday", "description": "Full holiday definition (id, name, enabled, date, active_hours, weekdays, palette, scene)."}
+      }
+    },
+    "delete_holiday": {
+      "name": "Delete holiday",
+      "description": "Remove a stored holiday from the calendar. Administrator only.",
+      "fields": {
+        "holiday_id": {"name": "Holiday ID", "description": "Id of the holiday to remove."}
+      }
     }
   }
 }

@@ -47,32 +47,50 @@ Requires **Home Assistant 2026.10 or newer**.
 
 ## 2. Add the integration and define a holiday
 
-The holiday **calendar is YAML-only** (only routines get a UI editor) and is imported
-**once**, at first start — so the cleanest path is to let Home Assistant create the
-integration from your configuration.
+Holidays and routines can both be created in the sidebar editor — no YAML required.
 
-1. Add this block to `configuration.yaml`:
+1. Go to **Settings → Devices & services → + Add Integration**, search for
+   **Holiday Automation Controller**, and add it (single instance, no required fields).
+2. Open **Holiday Controller** in the sidebar (administrators only).
+3. Select **Holidays → New holiday**. Enter a name, such as `Halloween`.
+4. Choose **fixed**, month **10**, day **31**. Optionally set hours to `17:00-22:00`
+   and weekdays to `fri,sat,sun`. Leave them blank for all day/every weekday.
+5. Click **Save holiday**. The calendar and dashboard update immediately, without a
+   restart. Reopen a holiday to change its date, window, palette, scene or enabled flag.
 
-   ```yaml
-   holiday_controller:
-     holidays:
-       - name: Halloween
-         date: "10-31"
-         active_hours: "17:00-22:00"   # optional: only 5 pm–10 pm
-         weekdays: [fri, sat, sun]     # optional: only these days
-   ```
+The guided builder also supports nth weekdays, date spans (including across New Year),
+and offsets from a fixed date. **Edit as JSON** exposes the whole definition. See
+[Holidays](holidays.md) for details and the management services.
 
-2. **Restart Home Assistant.** On start it imports the block, creates the **Holiday
-   Automation Controller** integration and seeds the store.
+IDs are generated from names; keep the same ID when editing so routine references stay
+stable. Deleting a holiday does not delete routines. A condition naming that holiday no
+longer matches; if it was forced on, select another holiday or return to Auto.
 
-3. Verify under **Developer Tools → States**:
+### Optional: one-time YAML import
+
+If you prefer YAML, put your holidays (and optional routines) in `configuration.yaml`
+**before adding the integration**, then restart. Home Assistant creates the entry and
+imports the block once. For example:
+
+```yaml
+holiday_controller:
+  holidays:
+    - name: Halloween
+      date: "10-31"
+      active_hours: "17:00-22:00"
+      weekdays: [fri, sat, sun]
+```
+
+### Verify
+
+Under **Developer Tools → States**,
    `sensor.holiday_automation_controller_current_holiday` shows `Halloween` while today is
-   date-active (October 31), `upcoming: Halloween` when the next holiday is within a week,
+   date-active (October 31), `upcoming:Halloween` when the next holiday is within a week,
    and `none` otherwise. Its `active` and `in_window` attributes tell you whether the
    holiday's date is active and whether the time/weekday window is open right now.
 
 You now have these entities plus a **Holiday Controller** entry in the **sidebar** (the
-routine editor, administrators only):
+holiday/routine editor, administrators only):
 
    | Entity | What it is |
    |---|---|
@@ -80,15 +98,9 @@ routine editor, administrators only):
    | `select.holiday_automation_controller_override` | `auto` / `force_on` / `force_off` |
    | `number.holiday_automation_controller_master_volume` | Global sound volume (0–100 %) |
 
-> **Single instance — don't do both.** If you add the integration first from **Settings →
-> Devices & services**, the YAML import is skipped and the calendar can't be filled in
-> afterwards (there is no holiday UI). Prefer the YAML import above. If you truly want a
-> calendar-free setup, add it from the UI and write routines *without* a `holiday`
-> condition — they run whenever their own conditions match.
-
 > **After the first start the store wins.** Editing this YAML block later has no effect.
-> To re-import, stop HA, back up and delete only `.storage/holiday_controller`, then remove
-> and re-add the config entry.
+> Use the sidebar editor for subsequent changes, even if the integration was originally
+> added through YAML. There is no need to clear storage or remove/re-add the integration.
 
 More holiday shapes:
 
@@ -125,7 +137,7 @@ actions. You can write it in YAML (above, in the same block) or build it visuall
 
 ### Option A — the visual editor (no YAML)
 
-1. Open **Holiday Controller** in the sidebar.
+1. Open **Holiday Controller → Routines** in the sidebar.
 2. Click **New routine**, give it an id like `porch_scare`.
 3. Add **actions**: e.g. *Turn on* `light.porch`, then *Fade* with mode `accelerate`,
    then *Delay 8* s, then *Fade out*, then *Turn off*.
@@ -142,7 +154,7 @@ as raw JSON per item.
 Routines live under the **same** `holiday_controller:` key as your holidays — one block,
 two lists. The whole block is imported on the **first** start, so if you plan to author
 routines in YAML, include them the first time; afterwards use the sidebar editor (which
-writes straight to the store) or re-import per §2.
+writes straight to the store).
 
 ```yaml
 holiday_controller:
@@ -260,10 +272,10 @@ the integration's **Configure** options, and can also import from a public URL. 
 |---|---|
 | Routine never runs | Is the routine's `condition` satisfied now? Is the override `force_off`? Are the target lights/media players reachable? |
 | Trigger does nothing | The routine must list the trigger. Test the platform (e.g. `state` `to: "on"`) — an invalid trigger is logged and skipped, the routine is kept. |
-| Sensor shows `none` | No holiday is active or upcoming. Confirm the `date` rule and that the YAML block was imported (see §2 — it only imports on first start). |
+| Sensor shows `none` | No holiday is active or upcoming. Open the Holidays tab and check its date and enabled flag. YAML is imported only once (§2). |
 | Sound doesn't play | Is the asset uploaded and its format supported? Are default players configured, or targets given? Watch **Settings → System → Logs** for `holiday_controller`. |
 | Card shows an error | Register the resource as a **JavaScript module** (§5), then hard-refresh the browser. |
-| Changed my YAML, nothing happened | Expected after first start — the store is authoritative. See the note in §2. |
+| Changed my YAML, nothing happened | Expected after first start — use the Holidays/Routines tabs to edit the stored configuration (§2). |
 
 Enable debug logging when reporting a problem:
 

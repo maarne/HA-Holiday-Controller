@@ -11,9 +11,13 @@ automations — with holiday/time/weekday gating handled for you.
 > palettes, integration-owned triggers (no automation needed) and a sidebar routine
 > editor. See [CHANGELOG.md](CHANGELOG.md).
 
+Development since v0.1.0: the sidebar now also has a full **Holidays** manager,
+so new and existing calendars can be edited without YAML.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — install → first holiday → first routine.
+- [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
 - [Routines](docs/routines.md) — schema, conditions, steps, overlap policy.
 - [Triggers](docs/triggers.md) — fire routines with no automation.
 - [Fades](docs/fades.md) — modes, curves, colours, palettes, flood protection.
@@ -64,11 +68,11 @@ Integration → Holiday Automation Controller**). A `holiday_controller:` block 
 `configuration.yaml` is also supported: on first start it is imported into a config
 entry and seeds the persistent store. After that the store is the source of truth —
 editing the YAML block later has no effect. Removing the entry retains persisted
-configuration too. Routines can be edited in the sidebar **Routine editor** panel (see
-below); re-importing a changed YAML block into an existing store is not supported. A
-clean re-import requires backing up and clearing only
-`.storage/holiday_controller` while HA is stopped, then removing/re-adding the entry;
-leave the separate audio and controls stores intact.
+configuration too. Both holidays and routines can be created/edited in the sidebar
+**Holiday Controller** panel (**Holidays** / **Routines** tabs). No YAML or restart is
+needed for editor changes, including when the entry was originally added through the
+UI. See [Holidays](docs/holidays.md). Re-importing into an existing store is not supported;
+use the editor/services instead of clearing storage.
 
 ```yaml
 # configuration.yaml
@@ -120,7 +124,8 @@ holiday_controller:
 
 Spans written as the string `"12-25 to 01-01"` are rejected with a guiding error —
 use the mapping form. Sun tokens (`sunrise`/`sunset`) are **not** supported inside
-`active_hours` yet: such a holiday is kept, but logs a warning and has no window.
+`active_hours` yet: imported holidays log a warning and lose that window; interactive
+editor/service saves reject it so an invalid window cannot silently broaden a routine.
 
 ### Conditions
 
@@ -165,10 +170,15 @@ Tools, automations, scripts or the dashboard.
 | `list_routines` | — | — (returns routines + holidays/palettes/audio/policies) |
 | `save_routine` | `routine` (mapping) | — (admin only; create or replace by `id`) |
 | `delete_routine` | `routine_id` | — (admin only) |
+| `list_holidays` | — | — (admin only; returns holidays + palettes) |
+| `save_holiday` | `holiday` (mapping) | — (admin only; full replacement by `id`) |
+| `delete_holiday` | `holiday_id` | — (admin only) |
 
 `run_sequence` runs an ad-hoc ordered list of routine steps (the same step grammar as a
 routine's `actions`) without storing a routine. `list_routines`, `save_routine` and
 `delete_routine` back the visual editor; see **Routine editor** below.
+Holiday management uses the parallel `list_holidays` / `save_holiday` /
+`delete_holiday` services; see [Holidays](docs/holidays.md).
 
 `routine_id` is matched case-insensitively. An unknown id raises a validation error;
 if the routine's conditions fail, the call logs at debug level and returns without
@@ -348,8 +358,8 @@ restart) re-registers only what actually changed.
 ## Routine editor (sidebar panel)
 
 The integration registers a **Holiday Controller** entry in the HA sidebar (same idea as
-`panel_custom`). It lists your routines and holidays and lets you build a routine
-visually:
+`panel_custom`). Its **Routines** and **Holidays** tabs provide separate lists and
+builders. In the **Routines** tab:
 
 - pick a routine on the left, edit its name/ID, overlap policy, triggers, conditions and
   actions on the right with guided fields;
@@ -360,6 +370,9 @@ visually:
 
 Administrator access is required. Saves are atomic and update live trigger subscriptions
 without an integration reload. YAML and the blueprints keep working alongside the editor.
+In **Holidays**, create/edit/enable/delete holidays with guided date rules, time/weekday
+windows, palette and scene, or edit the whole definition as JSON. Calendar changes take
+effect immediately. See [Holidays](docs/holidays.md) for reference and deletion semantics.
 
 ## Dashboard card
 

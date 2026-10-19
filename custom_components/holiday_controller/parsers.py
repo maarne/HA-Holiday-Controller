@@ -10,12 +10,13 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
 from .actions.sequence import OVERLAP_POLICIES, steps_from_list
-from .condition import conditions_from_list, weekday_indices
+from .condition import WEEKDAY_NAMES, conditions_from_list, weekday_indices
 from .models import ActiveWindow, DateRule, Holiday, Routine
 
 _LOGGER = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ def _as_int(value: Any, label: str) -> int:
         raise ValueError(f"{label} must be a number, got {value!r}")
     try:
         return int(value)
-    except (TypeError, ValueError) as err:
+    except (TypeError, ValueError, OverflowError) as err:
         raise ValueError(f"{label} must be a number, got {value!r}") from err
 
 
@@ -331,6 +332,151 @@ def canonical_routine(raw: Mapping[str, Any]) -> dict[str, Any]:
         "actions": list(actions),
         "policy": routine.policy,
     }
+
+
+def stored_holiday_id(item: Any) -> str | None:
+    """Best-effort id for a raw stored holiday, without full validation.
+
+    Mirrors ``holiday_from_dict``'s rule (explicit ``id`` wins, else a slug of
+    ``name``) so an editor save can replace an existing entry even when another
+    stored holiday in the list is malformed.
+    """
+    if not isinstance(item, Mapping):
+        return None
+    holiday_id = item.get("id")
+    if isinstance(holiday_id, str) and holiday_id.strip():
+        return holiday_id.strip()
+    name = item.get("name")
+    if isinstance(name, str) and name.strip():
+        return slug(name)
+    return None
+
+
+def date_rule_to_dict(rule: DateRule) -> dict[str, Any]:
+    """Serialize a date rule into the canonical mapping form readers accept.
+
+    Keeps the store and the visual editor on one shape regardless of how the
+    input was spelled (`"10-31"` or a mapping); ``weekday`` is written as the
+    three-letter name the editor shows, which ``weekday_indices`` reads back.
+    """
+    if rule.type == "nth_weekday":
+        return {
+            "type": "nth_weekday",
+            "month": rule.month if rule.month is not None else 1,
+            "nth": rule.nth,
+            "weekday": WEEKDAY_NAMES[rule.weekday or 0],
+        }
+    if rule.type == "span":
+        return {
+            "type": "span",
+            "from_month": rule.from_month,
+            "from_day": rule.from_day,
+            "to_month": rule.to_month,
+            "to_day": rule.to_day,
+        }
+    if rule.type == "relative":
+        payload: dict[str, Any] = {
+            "type": "relative",
+            "month": rule.month,
+            "day": rule.day,
+        }
+        if rule.offset_days is not None:
+            payload["offset_days"] = rule.offset_days
+        if rule.name_template is not None:
+            payload["name_template"] = rule.name_template
+        return payload
+    return {"type": "fixed", "month": rule.month, "day": rule.day}
+
+
+def canonical_holiday(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a holiday and return its canonical persisted form.
+
+    The date rule and active window are written back in canonical form so the
+    store (and the visual editor) always see one shape, however the input
+    spelled them. Unlike :func:`holiday_from_dict` — which only warns — a bad
+    or missing window/date is an error here: silently storing an entry that can
+    never activate would strand the caller who just asked to save it.
+    """
+    if not isinstance(raw, Mapping):
+        raise ValueError("holiday must be a mapping")
+    # Imported definitions remain tolerant; interactive saves must fail closed.
+    if raw.get("date") is None:
+        raise ValueError('holiday needs a date rule (e.g. "10-31")')
+    if isinstance(raw["date"], Mapping):
+        for key, value in raw["date"].items():
+            if (
+                key
+                in (
+                    "month",
+                    "day",
+                    "nth",
+                    "from_month",
+                    "from_day",
+                    "to_month",
+                    "to_day",
+                    "offset_days",
+                )
+                and isinstance(value, float)
+                and not value.is_integer()
+            ):
+                raise ValueError(f"{key} must be a whole number")
+    rule = date_rule_from_value(raw["date"])
+    try:
+        if rule.type == "span":
+            # Span endpoints are constructed directly for every year (unlike
+            # fixed dates, which the calendar clamps for leap years).
+            date(2001, rule.from_month, rule.from_day)
+            date(2001, rule.to_month, rule.to_day)
+        elif rule.type == "nth_weekday":
+            date(2000, rule.month if rule.month is not None else 1, 1)
+            if not 1 <= rule.nth <= 5:
+                raise ValueError("nth must be between 1 and 5")
+        else:
+            date(2000, rule.month, rule.day)
+        if rule.offset_days is not None and not -366 <= rule.offset_days <= 366:
+            raise ValueError("offset_days must be between -366 and 366")
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(f"Invalid date rule: {err}") from err
+    if raw.get("active_window") is not None:
+        window = window_from_values(raw["active_window"], raw.get("weekdays"))
+    elif raw.get("active_hours") is not None or raw.get("weekdays") is not None:
+        window = window_from_values(raw.get("active_hours"), raw.get("weekdays"))
+    else:
+        window = None
+
+    holiday = holiday_from_dict(raw)
+    if not holiday.id:
+        raise ValueError(
+            "holiday needs a non-empty id (or a name with letters/numbers)"
+        )
+
+    canonical: dict[str, Any] = {
+        **dict(raw),
+        "id": holiday.id,
+        "name": holiday.name,
+        "enabled": holiday.enabled,
+        "date": {
+            **(dict(raw["date"]) if isinstance(raw["date"], Mapping) else {}),
+            **date_rule_to_dict(rule),
+        },
+    }
+    canonical.pop("active_window", None)
+    canonical.pop("active_hours", None)
+    canonical.pop("weekdays", None)
+    if window is not None:
+        if window.start is not None and window.end is not None:
+            canonical["active_hours"] = (
+                f"{window.start.isoformat()}-{window.end.isoformat()}"
+            )
+        if window.weekdays:
+            canonical["weekdays"] = [WEEKDAY_NAMES[day] for day in window.weekdays]
+    if holiday.palette_id is not None:
+        canonical["palette"] = holiday.palette_id
+    elif holiday.palette_colors:
+        canonical["palette"] = list(holiday.palette_colors)
+    if holiday.scene is not None:
+        canonical["scene"] = holiday.scene
+    return canonical
 
 
 # ---------------------------------------------------------------------------
