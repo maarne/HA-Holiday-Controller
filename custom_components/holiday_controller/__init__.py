@@ -9,8 +9,15 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .actions import ActionEngine
+from .const import (
+    CONF_FADE_STEP_INTERVAL,
+    DATA_ENGINE,
+    DEFAULT_FADE_STEP_INTERVAL,
+    DOMAIN,
+)
 from .coordinator import HolidayControllerCoordinator
+from .services import async_setup_actions
 from .store import HolidayStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +39,10 @@ CONFIG_SCHEMA = vol.Schema(
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up from YAML configuration by importing it into a config entry."""
+    # Services are registered even without an entry (calls then raise
+    # "not loaded"), so the domain is always usable from Developer Tools.
+    async_setup_actions(hass)
+
     conf = config.get(DOMAIN)
     if conf is None:
         return True
@@ -52,12 +63,20 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: HolidayControllerConfigEntry
 ) -> bool:
     """Set up Holiday Automation Controller from a config entry."""
+    async_setup_actions(hass)
+
     store = HolidayStore(hass)
     coordinator = HolidayControllerCoordinator(hass, entry, store)
 
     await coordinator.async_config_entry_first_refresh()
 
+    default_interval = float(
+        entry.options.get(CONF_FADE_STEP_INTERVAL, DEFAULT_FADE_STEP_INTERVAL)
+    )
+    engine = ActionEngine(hass, default_interval=default_interval)
+
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    hass.data[DOMAIN][DATA_ENGINE] = engine
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     # Forward platform setup (sensor)
@@ -70,9 +89,14 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: HolidayControllerConfigEntry
 ) -> bool:
     """Unload a config entry."""
-    coordinator: HolidayControllerCoordinator | None = hass.data.get(DOMAIN, {}).pop(
-        entry.entry_id, None
-    )
+    data = hass.data.get(DOMAIN, {})
+
+    # Cancel any running fades/sequences before tearing down.
+    engine: ActionEngine | None = data.pop(DATA_ENGINE, None)
+    if engine is not None:
+        await engine.async_shutdown()
+
+    coordinator: HolidayControllerCoordinator | None = data.pop(entry.entry_id, None)
     if coordinator is not None:
         await coordinator.async_shutdown()
 

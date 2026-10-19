@@ -37,8 +37,8 @@ test:
   image: python:3.14-slim
   script:
     - pip install --quiet -r requirements_test.txt
-    # Coverage floor (--cov-fail-under=90) added in Phase 2 per PLAN §6.4
     - >-
       python -m pytest tests -vv
       --cov=custom_components.holiday_controller
       --cov-report=term-missing
+      --cov-fail-under=90

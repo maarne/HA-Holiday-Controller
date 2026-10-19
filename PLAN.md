@@ -17,6 +17,31 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Audio playback | Multi-player sync supported in v1 |
 | License | MIT (LICENSE file added in Phase 0) |
 
+### Phase 2 decisions (locked during Phase 2)
+
+| Decision | Choice |
+|---|---|
+| Shipped services | `fade`, `play_sound`, `stop_sound`, `set_volume`, `stop` (`run_routine`/`run_sequence` deferred to Phase 3/6) |
+| Fade curves | `linear`, `ease_in`, `ease_out`, `ease_in_out`, `accelerate` (`t^exponent`), `decelerate` — `exponent` exposed on `FadeSpec`, default **3.0** (resolves §8 Q1) |
+| Fade modes | `fade_in`, `fade_out`, `cycle`, `pulse`; `mode: accelerate` = `fade_in` alias that sets `curve=accelerate` unless a curve is given explicitly |
+| Frame math | `steps = max(1, floor(duration/interval))`, `frames = steps + 1`; interval recomputed as `duration/steps` |
+| Step-interval floor | warn below **0.15 s**, hard clamp at **0.05 s** (`MIN_FADE_STEP_INTERVAL`) |
+| Brightness-0 frames | sent as `light.turn_off` (uniform rule: fade_in start and fade_out end both work) |
+| External-change guard | per-entity last-5 command history, tolerance **10**; guard reads history at state-echo time, so the command must be recorded **before** awaiting the light service (regression test: echo-during-send) |
+| New fade vs. running one | supersedes intersecting fades (`superseded`); a superseded/aborted child aborts its parent sequence |
+| Sequence policies | `queue` / `interrupt` / `skip`, default **interrupt** |
+| Sound playback | asset id → `media-source://holiday_controller/audio/{asset}` (full URIs pass through); event-driven await of playback start (5 s grace) and stop (300 s timeout) |
+| Coverage floor | `--cov-fail-under=90` in CI + `scripts/test.sh` (Phase 2 suite: 97 tests, 96 %) |
+
+### Known gaps (found during Phase 2, not yet fixed)
+
+- **Phase 1 milestone lists "status services"** — no status/query services were ever
+  implemented (`sensor.current_holiday` covers some of it). Decide: implement in Phase 3
+  or drop from the milestone list.
+- **Coordinator does not parse `date_rule`** from stored holidays — holidays loaded from
+  storage get `date_rule=None` and are skipped by the calendar engine, so persisted
+  holidays are inert until this is wired (Phase 3 data-model work).
+
 ---
 
 ## 1. Product summary
@@ -318,7 +343,8 @@ HACS validation added at `v0.1.0` release.
 
 ## 8. Open questions (decide during phases)
 
-1. **`accelerate` default curve exponent** — expose `n` or ship presets (`gentle`,
-   `spooky`, `strobe`)?
+1. ~~**`accelerate` default curve exponent** — expose `n` or ship presets?~~
+   **Resolved in Phase 2:** expose `exponent` (1–10, default **3.0**) on the `fade`
+   service; presets can be layered on later if needed. (See Phase 2 decisions.)
 2. **Routine editor:** is the custom panel (phase 6) worth it, or is YAML +
    blueprint enough for your use?

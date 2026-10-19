@@ -72,6 +72,42 @@ class Season:
     enabled: bool = True
 
 
+FADE_MODES = ("fade_in", "fade_out", "cycle", "pulse")
+FADE_CURVES = (
+    "linear",
+    "ease_in",
+    "ease_out",
+    "ease_in_out",
+    "accelerate",
+    "decelerate",
+)
+# `mode: accelerate` is shorthand for fade_in with the accelerate curve,
+# unless an explicit curve is given (README example uses both).
+FADE_MODE_ALIASES: dict[str, tuple[str, str | None]] = {
+    "accelerate": ("fade_in", "accelerate"),
+}
+
+
+@dataclass(slots=True)
+class FadeSpec:
+    """A fully-resolved fade request."""
+
+    targets: list[str]
+    mode: str = "fade_in"
+    duration: float = 3.0
+    curve: str = "linear"
+    exponent: float = 3.0
+    colors: list[str] = field(default_factory=list)  # raw stop values
+    from_brightness: int | None = None
+    to_brightness: int | None = None
+    step_interval: float | None = None  # None → engine default
+    transition: float = 0.0
+    hold: float = 0.0
+    cycles: int = 1
+    pulse_period: float = 1.0
+    rate_acceleration: float = 1.0  # per-cycle period multiplier (0.75 = speeding up)
+
+
 @dataclass(slots=True)
 class AudioAsset:
     """Uploaded audio asset metadata."""

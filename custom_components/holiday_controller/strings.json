@@ -31,5 +31,133 @@
     "abort": {
       "already_configured": "Holiday Automation Controller is already configured."
     }
+  },
+  "services": {
+    "fade": {
+      "name": "Run a light fade",
+      "description": "Fades one or more lights through brightness and colors, e.g. a slow spooky ramp-up or a fast strobe. A new fade on the same lights cancels the running one.",
+      "fields": {
+        "entity_id": {
+          "name": "Lights",
+          "description": "The lights to fade."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Fade in (dark to bright), fade out (bright to dark), cycle (loop colors), pulse (blink), or accelerate (fade in that starts slow and rushes to full)."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Total fade length in seconds."
+        },
+        "curve": {
+          "name": "Curve",
+          "description": "Brightness easing curve. 'accelerate' starts slow and speeds up; 'decelerate' is the reverse."
+        },
+        "exponent": {
+          "name": "Acceleration exponent",
+          "description": "How strongly the 'accelerate'/'decelerate' curves bend. 2 = gentle, 5 = dramatic."
+        },
+        "colors": {
+          "name": "Colors",
+          "description": "Color stops to interpolate through, e.g. [black, \"#ff6600\", \"#800080\"]. Supports names and hex."
+        },
+        "from_brightness": {
+          "name": "From brightness",
+          "description": "Starting brightness (0-255). Defaults to 0 for fade in, 255 for fade out."
+        },
+        "to_brightness": {
+          "name": "To brightness",
+          "description": "Ending brightness (0-255). Defaults to 255 for fade in, 0 for fade out."
+        },
+        "step_interval": {
+          "name": "Step interval",
+          "description": "Seconds between light updates. Lower is smoother; 0.15–0.3 s works for most bulbs."
+        },
+        "transition": {
+          "name": "Transition",
+          "description": "Transition time in seconds applied to the final state."
+        },
+        "hold": {
+          "name": "Hold",
+          "description": "Seconds to hold the final state after the fade completes."
+        },
+        "cycles": {
+          "name": "Cycles",
+          "description": "How many times to loop the color stops (cycle mode)."
+        },
+        "pulse_period": {
+          "name": "Pulse period",
+          "description": "Seconds per on/off blink at the start (pulse mode)."
+        },
+        "rate_acceleration": {
+          "name": "Rate acceleration",
+          "description": "Per-cycle period multiplier for pulse mode (0.75 = each blink 25% faster, 1 = steady)."
+        }
+      }
+    },
+    "play_sound": {
+      "name": "Play a sound",
+      "description": "Plays an audio asset on one or more media players.",
+      "fields": {
+        "entity_id": {
+          "name": "Media players",
+          "description": "The media players that should play the sound."
+        },
+        "asset": {
+          "name": "Asset",
+          "description": "Audio asset id (thunder) or a full URI (http(s)://… or media-source://…)."
+        },
+        "volume": {
+          "name": "Volume",
+          "description": "Volume to set before playing (0.0–1.0)."
+        },
+        "stop_others": {
+          "name": "Stop others",
+          "description": "Stop all other media players first."
+        },
+        "await": {
+          "name": "Wait for playback",
+          "description": "Block until the sound has finished playing (within timeouts)."
+        },
+        "content_type": {
+          "name": "Content type",
+          "description": "Media content type passed to the player; usually 'music'."
+        }
+      }
+    },
+    "stop_sound": {
+      "name": "Stop sound",
+      "description": "Stops playback on the given media players.",
+      "fields": {
+        "entity_id": {
+          "name": "Media players",
+          "description": "The media players to stop."
+        }
+      }
+    },
+    "set_volume": {
+      "name": "Set volume",
+      "description": "Sets the volume on the given media players.",
+      "fields": {
+        "entity_id": {
+          "name": "Media players",
+          "description": "The media players to adjust."
+        },
+        "volume_level": {
+          "name": "Volume level",
+          "description": "Target volume (0.0–1.0)."
+        }
+      }
+    },
+    "stop": {
+      "name": "Stop actions",
+      "description": "Cancels all running fades and sequences, optionally only those touching given entities.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "Only cancel actions touching these entities. Omit to cancel everything."
+        }
+      }
+    }
   }
 }

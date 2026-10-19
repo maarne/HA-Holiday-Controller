@@ -21,5 +21,6 @@ docker run --rm \
     exec python -m pytest tests -vv \
       --cov=custom_components.holiday_controller \
       --cov-report=term-missing \
+      --cov-fail-under=90 \
       "$@"
   ' -- "$@"
