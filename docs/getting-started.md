@@ -55,6 +55,8 @@ Holidays and routines can both be created in the sidebar editor — no YAML requ
 3. Select **Holidays → New holiday**. Enter a name, such as `Halloween`.
 4. Choose **fixed**, month **10**, day **31**. Optionally set hours to `17:00-22:00`
    and weekdays to `fri,sat,sun`. Leave them blank for all day/every weekday.
+   For sunset-driven effects, choose **Window preset → Dark** or set custom solar
+   endpoints such as `sunset-30 to sunrise+15`; use HA's configured location.
 5. Click **Save holiday**. The calendar and dashboard update immediately, without a
    restart. Reopen a holiday to change its date, window, palette, scene or enabled flag.
 

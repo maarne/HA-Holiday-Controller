@@ -50,7 +50,7 @@ All triggers, actions, fades, audio, and UI live inside HA.
 | Blueprint 1 — `motion_to_routine.yaml` | Inputs: `motion_entity`, `routine_id`, `from_state` (default `"off"`), `to_state` (default `"on"`). No gating in the automation — the routine's own conditions gate. `mode: single`, `max_exceeded: silent`. |
 | Blueprint 2 — `holiday_window_condition.yaml` | Inputs: `triggers` (TriggerSelector), `holiday_check` (template, default reads `active` attr on the current-holiday sensor), `window_start`/`window_end` (default `"00:00"` = always), `weekdays` (default all 7), `actions`. Conditions = template + time + weekday. |
 | Time condition semantics | Wraps midnight; `after == before` means *always true* (chosen neutral default); an empty `weekday: []` passes the schema but fails at runtime → default **all 7**. |
-| Sun tokens in windows | `sunrise`/`sunset` in a holiday window raise `ValueError`; the caller logs a warning and keeps the holiday with **no** window (the rest of the holiday still works). |
+| Sun tokens in windows | Superseded by post-v0.1.0 Feature 2: holiday windows support solar events/offsets. Unavailable events and invalid imported windows fail closed instead of dropping restrictions. |
 
 ### Phase 4 decisions
 
@@ -113,7 +113,7 @@ User-selected order: **1 → 2 → 3 → 9** from the proposed feature list.
 | Feature | Scope | Status |
 |---|---|---|
 | 1 — Holiday manager | Admin `list_holidays` / `save_holiday` / `delete_holiday`; sidebar Routines/Holidays tabs; full builder + raw JSON; immediate calendar updates | Complete; 378 Python tests / 97.28%, 30 frontend tests; lint/hassfest/HACS green; live create/edit/disable/restart/delete passed |
-| 2 — Sun-relative windows | Sunrise/sunset offsets for holiday windows; accurate boundary scheduling and tests | Next |
+| 2 — Sun-relative windows | Sunrise/sunset/dawn/dusk offsets for holiday windows; Dark/Dusk presets; accurate boundary scheduling and tests | Complete; 412 Python tests / 97.44%, 32 frontend tests; lint/hassfest/HACS green; live presets/offsets/mixed endpoints/restart/display/delete passed |
 | 3 — Routine cooldown | Rate limit separate invocations; existing native trigger `for:` support remains unchanged | Pending |
 | 9 — Calendar, events, statistics | HA calendar entity, routine lifecycle events, last-run/run-count reporting | Pending |
 
@@ -123,6 +123,16 @@ metadata and holiday ordering. Keep IDs stable; deletion does not rewrite routin
 A deleted/disabled forced holiday evaluates inactive until an enabled selection is
 chosen or Auto is restored. No implicit fallback and no cancellation of already-running
 routines on calendar edits. Documentation lives in `docs/holidays.md` and the setup guide.
+
+Feature 2 decisions: `sunset-30 to sunrise+15` or start/end mappings, offsets in minutes
+(±1440) or signed HH:MM[:SS]; Dark = sunset→sunrise, Dusk = sunset→civil dusk. Resolve
+through HA's astronomy helper/location, not `sun.sun`'s next-event attributes. Solar
+offsets are elapsed UTC durations; overnight ends use their actual next date. Date and
+weekday gates use the current local day, preserving clock-window behavior. Missing
+polar events and malformed imported windows fail closed. Force on retains its existing
+holiday-window bypass. Solar windows apply to holiday active_hours/active_window; explicit
+routine time_window conditions remain clock-only. Midnight/endpoint timers refresh
+directly (no debouncer delay), and core location/timezone updates request recalculation.
 
 ### Resolved from the Phase 2 gap list
 

@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -27,6 +28,7 @@ from .parsers import (
     stored_routine_id,
 )
 from .store import HolidayStore, async_finish_transaction
+from .windows import has_solar, solar_intervals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,10 +64,20 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store_lock = asyncio.Lock()
         self._closing = False
         self._boundary_unsub: CALLBACK_TYPE | None = None
+        self._config_unsub = hass.bus.async_listen(
+            EVENT_CORE_CONFIG_UPDATE, self._config_changed
+        )
+
+    @callback
+    def _config_changed(self, _event: Event) -> None:
+        """Recalculate solar windows promptly when HA's location/zone changes."""
+        if not self._closing:
+            self.hass.async_create_task(self.async_request_refresh())
 
     async def async_shutdown(self) -> None:
         """Join controls before the next entry can reload their persisted state."""
         self._closing = True
+        self._config_unsub()
         self._cancel_boundary_refresh()
         async with self._control_lock:
             pass
@@ -132,9 +144,9 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self.override_mode, self.forced_holiday_id = mode, selected
             self.master_volume = volume
-            self.async_set_updated_data(
-                self._evaluate((self.data or {}).get("stored", {}))
-            )
+            data = self._evaluate((self.data or {}).get("stored", {}))
+            self._schedule_boundary_refresh(data)
+            self.async_set_updated_data(data)
             engine = self.hass.data.get(DOMAIN, {}).get(DATA_ENGINE)
             if engine is not None:
                 engine.sound.master_volume = volume
@@ -271,14 +283,17 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _schedule_boundary_refresh(self, data: dict[str, Any]) -> None:
         """Wake the coordinator exactly at the next window/date boundary."""
         self._cancel_boundary_refresh()
+        if self._closing:
+            return
 
         def _tick(_now: datetime) -> None:
             self._boundary_unsub = None
             if self._closing:
                 return
-            self.hass.async_create_task(self.async_request_refresh())
+            # Known boundaries must not be delayed by the request debouncer.
+            self.hass.async_create_task(self.async_refresh())
 
-        when = self._next_boundary(data)
+        when = self._next_boundary(data, self.hass)
         if when is not None:
             self._boundary_unsub = async_track_point_in_utc_time(self.hass, _tick, when)
 
@@ -288,7 +303,9 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._boundary_unsub = None
 
     @staticmethod
-    def _next_boundary(data: dict[str, Any]) -> datetime | None:
+    def _next_boundary(
+        data: dict[str, Any], hass: HomeAssistant | None = None
+    ) -> datetime | None:
         """Earliest future time the window state can change (local clock).
 
         Always includes the next local midnight (holiday date rollover) and the
@@ -301,6 +318,16 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         window = data.get("active_window")
         if data.get("occurrence") is not None and window is not None:
+            if has_solar(window):
+                for start, end in solar_intervals(hass, window, now):
+                    # Inclusive end: close immediately after it, rather than
+                    # leaving the gate open until the 60s poll.
+                    candidates.extend(
+                        value
+                        for value in (start, end + timedelta(microseconds=1))
+                        if value > now_utc
+                    )
+                return min(candidates, key=dt_util.as_utc)
             start_of_day = dt_util.start_of_local_day(now)
             for offset in (0, 1):
                 day = start_of_day + timedelta(days=offset)
@@ -311,10 +338,17 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         hours=value.hour,
                         minutes=value.minute,
                         seconds=value.second,
+                        microseconds=value.microsecond,
                     )
                     if dt_util.as_utc(candidate) > now_utc:
                         candidates.append(candidate)
-        return min(candidates)
+                    if (
+                        value == window.end
+                        and dt_util.as_utc(candidate + timedelta(microseconds=1))
+                        > now_utc
+                    ):
+                        candidates.append(candidate + timedelta(microseconds=1))
+        return min(candidates, key=dt_util.as_utc)
 
     @callback
     def _evaluate(self, stored: dict[str, Any]) -> dict[str, Any]:
@@ -354,7 +388,10 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         in_window = bool(
             occ
             and occ.is_active
-            and (self.override_mode == "force_on" or is_within_window(now, window))
+            and (
+                self.override_mode == "force_on"
+                or is_within_window(now, window, self.hass)
+            )
         )
         return {
             "stored": stored,

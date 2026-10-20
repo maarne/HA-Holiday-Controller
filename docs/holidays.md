@@ -20,7 +20,7 @@ routine conditions if you expect to rename holidays.
 - **Relative:** a fixed month/day plus an offset of −366 to 366 days.
 - **Enabled:** disable a holiday without deleting its definition.
 - **Hours:** optional `HH:MM-HH:MM` (or with seconds); overnight windows work.
-  An empty value means all day. Equal start/end also means all day.
+  An empty value means all day. Solar endpoints and presets are described below.
 - **Weekdays:** optional comma-separated `mon,tue,wed,thu,fri,sat,sun`; blank
   means every day. Date, time and weekday constraints must all match.
 - **Palette:** no palette, a global palette ID, or an explicit color list.
@@ -31,9 +31,52 @@ even without **Apply JSON**; malformed JSON blocks saving. Unknown metadata fiel
 survive ordinary edits. Invalid imported entries remain visible for repair.
 
 Interactive saves reject missing/invalid dates and invalid windows, rather than
-silently dropping the restriction. Sun-relative windows are not supported yet.
+silently dropping the restriction. Malformed imported windows are marked invalid
+and stay closed (with a log warning), not silently unrestricted.
 Fixed February 29 dates use February 28 in non-leap years; span endpoints must
 exist every year (February 29 is therefore not accepted as a span endpoint).
+
+## Solar windows
+
+Use **Window preset → Dark** for sunset to the following sunrise, or **Dusk** for
+sunset to civil dusk (sun 6° below the horizon). **Custom** exposes start/end types
+(`clock`, `sunrise`, `sunset`, `dawn`, `dusk`) and offset fields in minutes. The Hours
+field and JSON editor also accept expressions directly:
+
+```yaml
+active_hours: "sunset-30 to sunrise+15"  # 30 min before sunset → 15 min after sunrise
+# Or mix solar and clock endpoints:
+active_hours: {start: "sunset-30", end: "23:00"}
+# Presets:
+active_hours: dark
+active_hours: dusk
+```
+
+These are alternative values, not duplicate keys to put in the same holiday.
+The existing `17:00-22:00` and compact `sunset-23:00` forms remain supported;
+prefer **`to`** or a mapping when offsets make hyphens hard to read.
+
+- Solar offsets are signed **minutes**, limited to ±1440 (24 hours).
+  `sunset-00:30:15` also works for a 30-minute, 15-second offset.
+- Calculations use HA's configured **latitude, longitude, elevation and timezone**;
+  no `sun.sun` entity is needed. Changing HA's location/timezone recalculates the
+  window and its next boundary. No coordinates are stored in holiday definitions.
+- Solar offsets are elapsed durations, so DST changes do not add/subtract an
+  unexpected hour. Overnight ends are calculated on their actual following date,
+  not approximated as today's solar event plus 24 hours.
+- The window is inclusive at both endpoints; a refresh immediately after the end
+  closes it. The coordinator also refreshes at local midnight for date/weekday changes.
+- Weekdays and holiday dates still mean the **current local day**, including after
+  midnight. A Friday-only holiday will not run on Saturday morning just because its
+  Friday-night window crossed midnight.
+- If a required solar event does not occur (polar day/night), that interval stays
+  **closed**. The normal **Force on** override can still bypass a holiday's own window.
+- Solar definitions persist as a start/end mapping; clock-only saves retain the
+  existing clock-string form. The sensor/card show readable solar tokens and offsets.
+
+This feature applies to **holiday `active_hours`** (and its `active_window` alias).
+Separate routine `time_window` conditions still accept clock times only; to gate a
+routine on a solar holiday window, use its `holiday` condition.
 
 ## Services
 

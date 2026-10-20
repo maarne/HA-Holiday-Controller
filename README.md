@@ -12,7 +12,8 @@ automations — with holiday/time/weekday gating handled for you.
 > editor. See [CHANGELOG.md](CHANGELOG.md).
 
 Development since v0.1.0: the sidebar now also has a full **Holidays** manager,
-so new and existing calendars can be edited without YAML.
+so new and existing calendars can be edited without YAML, plus sun-relative holiday
+windows such as `sunset-30 to sunrise+15` and Dark/Dusk presets.
 
 ## Documentation
 
@@ -123,9 +124,11 @@ holiday_controller:
 | Span (mapping only) | `{type: span, from_month: 12, from_day: 24, to_month: 12, to_day: 26}` | wraps the new year |
 
 Spans written as the string `"12-25 to 01-01"` are rejected with a guiding error —
-use the mapping form. Sun tokens (`sunrise`/`sunset`) are **not** supported inside
-`active_hours` yet: imported holidays log a warning and lose that window; interactive
-editor/service saves reject it so an invalid window cannot silently broaden a routine.
+use the mapping form. Holiday `active_hours` accepts clock or solar endpoints, e.g.
+`"sunset-30 to sunrise+15"`, `{start: sunset, end: "23:00"}`, or presets `dark` / `dusk`.
+Solar offsets are minutes (±1440); calculations follow HA's location and timezone.
+Unavailable solar events and malformed imported windows fail closed. See
+[Solar windows](docs/holidays.md#solar-windows) for overnight/DST/polar semantics.
 
 ### Conditions
 

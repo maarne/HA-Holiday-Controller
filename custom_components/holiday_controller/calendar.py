@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .models import ActiveWindow, DateRule, Holiday
+from .windows import has_solar, solar_intervals
 
 
 @dataclass(slots=True)
@@ -97,16 +99,25 @@ def evaluate_date_rule(rule: DateRule, year: int) -> date | tuple[date, date]:
     return date(year, 1, 1)
 
 
-def is_within_window(dt: datetime, win: ActiveWindow) -> bool:
+def is_within_window(
+    dt: datetime, win: ActiveWindow | None, hass: HomeAssistant | None = None
+) -> bool:
     """Check if a datetime is within an active window."""
     if win is None:
         return True
+    if win.invalid:
+        return False
     local = dt_util.as_local(dt)
     # weekdays
     if win.weekdays and local.weekday() not in win.weekdays:  # Mon=0
         return False
     if win.start is None or win.end is None:
         return True
+    if has_solar(win):
+        now_utc = dt_util.as_utc(local)
+        return any(
+            start <= now_utc <= end for start, end in solar_intervals(hass, win, local)
+        )
     t = local.time()
     s, e = win.start, win.end
     if s <= e:

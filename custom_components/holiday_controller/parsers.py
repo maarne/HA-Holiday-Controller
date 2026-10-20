@@ -13,11 +13,10 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from homeassistant.util import dt as dt_util
-
 from .actions.sequence import OVERLAP_POLICIES, steps_from_list
 from .condition import WEEKDAY_NAMES, conditions_from_list, weekday_indices
 from .models import ActiveWindow, DateRule, Holiday, Routine
+from .windows import format_endpoint, has_solar, parse_window_bounds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,31 +134,11 @@ def _as_int(value: Any, label: str) -> int:
 def window_from_values(active_hours: Any, weekdays: Any = None) -> ActiveWindow | None:
     """Build an ActiveWindow from `active_hours` (str/mapping) + `weekdays`.
 
-    Unsupported values (e.g. sunrise/sunset tokens) raise ValueError; callers
-    degrade to "no window" with a warning so the holiday stays usable.
+    Supports clocks, solar tokens/offsets, and dark/dusk presets.
     """
     start = end = None
     if active_hours is not None:
-        if isinstance(active_hours, Mapping):
-            start_raw, end_raw = active_hours.get("start"), active_hours.get("end")
-        elif isinstance(active_hours, str):
-            parts = [part.strip() for part in active_hours.split("-")]
-            if len(parts) != 2:
-                raise ValueError(
-                    f'active_hours expects "HH:MM-HH:MM", got {active_hours!r}'
-                )
-            start_raw, end_raw = parts
-        else:
-            raise ValueError(
-                f'active_hours expects "HH:MM-HH:MM", got {active_hours!r}'
-            )
-        start = dt_util.parse_time(str(start_raw)) if start_raw else None
-        end = dt_util.parse_time(str(end_raw)) if end_raw else None
-        if start is None or end is None:
-            raise ValueError(
-                f"active_hours {active_hours!r} is invalid or uses sunrise/sunset "
-                "tokens (not supported yet); use HH:MM-HH:MM"
-            )
+        start, end = parse_window_bounds(active_hours)
     days = weekday_indices(weekdays) if weekdays is not None else None
     if start is None and end is None and days is None:
         return None
@@ -206,7 +185,10 @@ def holiday_from_dict(raw: Any) -> Holiday:
         elif raw.get("active_hours") is not None or raw.get("weekdays") is not None:
             window = window_from_values(raw.get("active_hours"), raw.get("weekdays"))
     except ValueError as err:
-        _LOGGER.warning("Holiday %r: ignoring active window: %s", holiday_id, err)
+        _LOGGER.warning(
+            "Holiday %r: invalid active window (closed): %s", holiday_id, err
+        )
+        window = ActiveWindow(invalid=True)
 
     scene = raw.get("scene")
     if scene is not None and not isinstance(scene, str):
@@ -465,9 +447,15 @@ def canonical_holiday(raw: Mapping[str, Any]) -> dict[str, Any]:
     canonical.pop("weekdays", None)
     if window is not None:
         if window.start is not None and window.end is not None:
-            canonical["active_hours"] = (
-                f"{window.start.isoformat()}-{window.end.isoformat()}"
-            )
+            if has_solar(window):
+                canonical["active_hours"] = {
+                    "start": format_endpoint(window.start),
+                    "end": format_endpoint(window.end),
+                }
+            else:
+                canonical["active_hours"] = (
+                    f"{format_endpoint(window.start)}-{format_endpoint(window.end)}"
+                )
         if window.weekdays:
             canonical["weekdays"] = [WEEKDAY_NAMES[day] for day in window.weekdays]
     if holiday.palette_id is not None:

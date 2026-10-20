@@ -157,7 +157,7 @@ def test_canonical_preserves_seconds_colors_and_unknown_metadata():
                 "offset_days": 999999999,
             },
         },
-        {"name": "X", "date": "10-31", "active_hours": "sunset-23:00"},
+        {"name": "X", "date": "10-31", "active_hours": "sunset+1441 to 23:00"},
         {"name": "X", "date": "10-31", "active_window": {"start": "17:00"}},
         {"name": "X", "date": "10-31", "weekdays": []},
         {"name": "X", "date": "10-31", "weekdays": ["noday"]},

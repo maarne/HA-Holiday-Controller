@@ -94,10 +94,12 @@ def test_window_none_when_unconfigured() -> None:
     assert window_from_values(None, None) is None
 
 
-def test_window_sun_token_raises() -> None:
-    """Sunrise/sunset tokens are rejected; callers degrade with a warning."""
-    with pytest.raises(ValueError, match="sunrise/sunset"):
-        window_from_values("sunset-23:00")
+def test_window_sun_token_is_supported() -> None:
+    from custom_components.holiday_controller.models import SolarTime
+
+    window = window_from_values("sunset-23:00")
+    assert window.start == SolarTime("sunset")
+    assert window.end == time(23)
 
 
 def test_window_bad_string_raises() -> None:
@@ -141,12 +143,12 @@ def test_holiday_explicit_id_and_disabled() -> None:
     assert holiday.enabled is False
 
 
-def test_holiday_bad_sun_window_keeps_holiday() -> None:
-    """An unsupported window is dropped with a warning; the holiday remains."""
+def test_holiday_sun_window_is_preserved() -> None:
+    """Solar windows must not silently become unrestricted holidays."""
     holiday = holiday_from_dict(
         {"name": "Christmas", "date": "12-25", "active_hours": "sunset-23:00"}
     )
-    assert holiday.active_window is None
+    assert holiday.active_window is not None
     assert holiday.date_rule is not None
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import time
+from datetime import time, timedelta
 from typing import Any, Literal
 
 
@@ -25,13 +25,22 @@ class DateRule:
 
 
 @dataclass(slots=True)
+class SolarTime:
+    """A local day's astronomical event plus an elapsed-time offset."""
+
+    event: Literal["sunrise", "sunset", "dawn", "dusk"]
+    offset: timedelta = timedelta()
+
+
+@dataclass(slots=True)
 class ActiveWindow:
     """Active hours/time window for a holiday/routine."""
 
-    start: time | None = None
-    end: time | None = None
+    start: time | SolarTime | None = None
+    end: time | SolarTime | None = None
     weekdays: list[int] | None = None  # 0=Mon
     tz: str | None = None
+    invalid: bool = False  # malformed imported restrictions must fail closed
 
 
 @dataclass(slots=True)

@@ -380,3 +380,49 @@ test("holiday service rejection preserves draft and shows the error safely", asy
   assert.equal(panel._draft.active_hours, "sunset-22:00");
   assert.equal(panel._msg.textContent, "Invalid holiday window");
 });
+
+test("solar holiday controls build presets, offsets and mixed clock endpoints", async () => {
+  const { panel, calls } = await setup();
+  panel._switchView("holidays");
+  panel._newHoliday();
+  panel._draft.name = "Night";
+  let input = fieldInput(panel, "Window preset");
+  input.value = "dark";
+  input.listeners.change();
+  assert.equal(panel._draft.active_hours, "dark");
+  input = fieldInput(panel, "Start offset");
+  input.value = "-30";
+  input.listeners.change();
+  input = fieldInput(panel, "End offset");
+  input.value = "15";
+  input.listeners.change();
+  assert.equal(panel._draft.active_hours, "sunset-30 to sunrise+15");
+  await panel._save();
+  assert.equal(calls.find(([service]) => service === "save_holiday")[1].holiday.active_hours, "sunset-30 to sunrise+15");
+  panel._newHoliday();
+  input = fieldInput(panel, "Window preset");
+  input.value = "dusk";
+  input.listeners.change();
+  assert.equal(fieldInput(panel, "End type").value, "dusk");
+  input = fieldInput(panel, "End type");
+  input.value = "clock";
+  input.listeners.change();
+  input = fieldInput(panel, "End time");
+  input.value = "23:00";
+  input.listeners.change();
+  assert.equal(panel._draft.active_hours, "sunset to 23:00");
+});
+
+test("solar mappings round-trip and clearing the window keeps weekdays", async () => {
+  const { panel } = await setup();
+  panel._switchView("holidays");
+  panel._draft = panel._holidayDefinition({ name: "X", date: "10-31", active_window: { start: "sunset-00:30:15", end: "sunrise+15" }, weekdays: ["fri"] });
+  panel._renderEditor();
+  assert.equal(panel._draft.active_hours, "sunset-00:30:15 to sunrise+15");
+  assert.equal(Number(fieldInput(panel, "Start offset").value), -30.25);
+  let input = fieldInput(panel, "Window preset");
+  input.value = "all_day";
+  input.listeners.change();
+  assert.equal(panel._draft.active_hours, undefined);
+  assert.deepEqual(plain(panel._draft.weekdays), ["fri"]);
+});

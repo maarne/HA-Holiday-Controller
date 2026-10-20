@@ -142,7 +142,7 @@ def _parse_time_window(value: Any) -> Condition:
     if start is None:
         raise ValueError(
             f"Invalid time_window start {start_raw!r} (expected HH:MM; "
-            "sunrise/sunset tokens are not supported yet)"
+            "solar tokens are supported in holiday active_hours, not this condition)"
         )
     if end is None:
         raise ValueError(f"Invalid time_window end {end_raw!r} (expected HH:MM)")
@@ -292,7 +292,7 @@ def _eval_holiday(params: dict[str, Any], context: ConditionContext) -> bool:
     # a holiday with 17:00-22:00 is only "active" during those hours.
     holiday = next((h for h in context.holidays if h.id == occ.holiday_id), None)
     window = holiday.active_window if holiday else None
-    return is_within_window(context.now, window)
+    return is_within_window(context.now, window, context.hass)
 
 
 def _eval_light_level(params: dict[str, Any], context: ConditionContext) -> bool:

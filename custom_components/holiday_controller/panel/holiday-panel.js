@@ -592,7 +592,8 @@ class HolidayPanel extends HTMLElement {
     }
     const hours = draft.active_window ?? draft.active_hours;
     if (hours && typeof hours === "object" && hours.start && hours.end) {
-      draft.active_hours = `${hours.start}-${hours.end}`;
+      const separator = /sunrise|sunset|dawn|dusk/.test(`${hours.start} ${hours.end}`) ? " to " : "-";
+      draft.active_hours = `${hours.start}${separator}${hours.end}`;
       delete draft.active_window;
     }
     if (Array.isArray(draft.weekdays)) draft.weekdays = draft.weekdays.map(day => typeof day === "number" ? WEEKDAYS[day] : day);
@@ -629,7 +630,7 @@ class HolidayPanel extends HTMLElement {
         }));
       } else fields.append(el("p", "Choose a date-rule type, or repair the definition using JSON below.", "hint"));
       fields.append(el("h2", "Active window (optional)"));
-      fields.append(this._field(text("active_hours", "Hours", { hint: "HH:MM-HH:MM (overnight supported); leave blank for all day." }), draft, value => put("active_hours", value)));
+      fields.append(this._holidayWindowFields(draft));
       fields.append(this._field(list("weekdays", "Weekdays", { hint: "mon,tue,wed,thu,fri,sat,sun; leave blank for every day." }), draft, value => put("weekdays", value)));
       fields.append(el("h2", "Appearance (optional)"));
       const paletteMode = this._paletteMode || (Array.isArray(draft.palette) ? "colors" : draft.palette ? "reference" : "none");
@@ -684,6 +685,63 @@ class HolidayPanel extends HTMLElement {
     remove.addEventListener("click", () => this._delete());
     toolbar.append(save, revert, remove);
     this._editor.append(toolbar);
+  }
+
+  _holidayWindowFields(draft) {
+    const box = el("div");
+    const raw = draft.active_hours;
+    const source = String(typeof raw === "object" && raw ? `${raw.start} to ${raw.end}` : raw || "").trim().toLowerCase();
+    const presets = { dark: ["sunset", "sunrise"], dusk: ["sunset", "dusk"] };
+    const presetName = Object.keys(presets).find(key => source === key || source === presets[key].join(" to "));
+    const mode = !source ? "all_day" : presetName || "custom";
+    box.append(this._field(select("window", "Window preset", ["all_day", "custom", "dark", "dusk"]), { window: mode }, value => {
+      delete draft.active_window;
+      if (value === "all_day") delete draft.active_hours;
+      else draft.active_hours = value === "custom" ? "17:00-22:00" : value;
+      this._renderEditor();
+    }));
+    box.append(this._field(text("hours", "Hours", { hint: "HH:MM-HH:MM or sunset-30 to sunrise+15; offsets are minutes. Dark = sunset→sunrise; dusk = sunset→civil dusk." }), { hours: source }, value => {
+      delete draft.active_window;
+      if (value.trim()) draft.active_hours = value;
+      else delete draft.active_hours;
+      this._renderEditor();
+    }));
+    let pair = presets[source];
+    if (!pair && source.includes(" to ")) pair = source.split(" to ");
+    if (!pair) {
+      const match = /^(\d{1,2}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,2}:\d{2}(?::\d{2})?)$/.exec(source);
+      if (match) pair = [match[1], match[2]];
+    }
+    if (!pair || pair.length !== 2) return box;
+    pair = [...pair];
+    const update = (index, token) => {
+      pair[index] = token;
+      delete draft.active_window;
+      draft.active_hours = `${pair[0]} to ${pair[1]}`;
+      this._renderEditor();
+    };
+    for (const [index, label] of [[0, "Start"], [1, "End"]]) {
+      const token = pair[index].trim();
+      const solar = /^(sunrise|sunset|dawn|dusk)(?:([+-])(\d+|\d{1,2}:\d{2}(?::\d{2})?))?$/.exec(token);
+      const kind = solar ? solar[1] : "clock";
+      box.append(this._field(select("kind", `${label} type`, ["clock", "sunrise", "sunset", "dawn", "dusk"]), { kind }, value => update(index, value === "clock" ? (index === 0 ? "17:00" : "22:00") : value)));
+      if (solar) {
+        let offset = 0;
+        if (solar[3]) {
+          const amounts = solar[3].split(":").map(Number);
+          offset = amounts.length === 1 ? amounts[0] : amounts[0] * 60 + amounts[1] + (amounts[2] || 0) / 60;
+          if (solar[2] === "-") offset = -offset;
+        }
+        box.append(this._field(number("offset", `${label} offset (minutes)`, { min: -1440, max: 1440, step: "any" }), { offset }, value => {
+          const seconds = Math.round(Math.abs(value || 0) * 60);
+          const amount = seconds % 60 === 0 ? String(seconds / 60) : `${String(Math.floor(seconds / 3600)).padStart(2, "0")}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+          update(index, seconds ? `${kind}${value < 0 ? "-" : "+"}${amount}` : kind);
+        }));
+      } else {
+        box.append(this._field(text("time", `${label} time`), { time: token }, value => update(index, value)));
+      }
+    }
+    return box;
   }
 
   _field(field, params, onChange) {

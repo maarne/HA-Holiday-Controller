@@ -16,6 +16,7 @@ from .condition import WEEKDAY_NAMES
 from .const import DATA_ENGINE, DOMAIN, SIGNAL_ROUTINES_UPDATED
 from .coordinator import HolidayControllerCoordinator
 from .models import ActiveWindow
+from .windows import format_endpoint, has_solar
 
 
 async def async_setup_entry(
@@ -120,8 +121,14 @@ class CurrentHolidaySensor(
 def _format_window(window: ActiveWindow) -> str:
     """Render a holiday window for the UI, e.g. 'fri,sat 17:00-22:00'."""
     parts: list[str] = []
+    if window.invalid:
+        return "invalid (closed)"
     if window.weekdays:
         parts.append(",".join(WEEKDAY_NAMES[day] for day in window.weekdays))
     if window.start is not None and window.end is not None:
-        parts.append(f"{window.start:%H:%M}-{window.end:%H:%M}")
+        separator = " to " if has_solar(window) else "-"
+        parts.append(
+            f"{format_endpoint(window.start, compact=True)}{separator}"
+            f"{format_endpoint(window.end, compact=True)}"
+        )
     return " ".join(parts)
