@@ -6,6 +6,10 @@ the dashboard card and the current-holiday sensor.
 
 ## Visual editor
 
+Entity fields use native HA pickers, and the holiday preview shows the unsaved
+draft's dates, countdown, readable hours/offsets and enabled state. Undo/redo,
+inline errors and unsaved-change safeguards are described in the [editor guide](editor.md).
+
 Select **New holiday**, enter a name, choose a date-rule type and **Save holiday**.
 The calendar updates immediately, without a restart. Existing IDs are read-only in
 the guided editor: renaming the display name must not accidentally create a second
@@ -80,13 +84,21 @@ routine on a solar holiday window, use its `holiday` condition.
 
 ## Services
 
-All three services are administrator-only and optionally return a response.
+All four services are administrator-only and optionally return a response.
 
 | Service | Input | Response |
 |---|---|---|
 | `holiday_controller.list_holidays` | none | `holidays` (id, name, enabled, valid, definition), `palettes` |
 | `holiday_controller.save_holiday` | `holiday` mapping | `holiday` (validated saved definition) |
 | `holiday_controller.delete_holiday` | `holiday_id` | `deleted` (ID); error if absent |
+| `holiday_controller.preview_holiday` | `holiday` mapping | `preview` (read-only validated draft dates/status) |
+
+`preview_holiday` does not store the definition or change runtime controls. Its
+`preview` response contains `enabled`, local `today`, `timezone`, inclusive `start`
+and `end` ISO dates, `date_active`, `days_until` (0 while date-active), and
+`window_open` for the current time/weekday gates. Disabled drafts still have dates;
+`window_open` does not include the enabled flag or override. Invalid drafts fail
+with a validation error. This uses the same date evaluator as the native HA calendar.
 
 Save creates or replaces by ID (case-insensitive), retaining its position and existing
 ID spelling. Omit `id` to derive one from the name. Supply the **whole definition**;

@@ -8,6 +8,7 @@ from datetime import datetime, time
 from unittest.mock import AsyncMock
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.util import dt as dt_util
@@ -375,6 +376,7 @@ async def test_holiday_services_are_admin_only(hass, hass_admin_user):
     user = await hass.auth.async_create_user("Non-admin")
     for service, data in (
         ("list_holidays", {}),
+        ("preview_holiday", {"holiday": {"name": "X", "date": "10-31"}}),
         ("save_holiday", {"holiday": {"name": "X", "date": "10-31"}}),
         ("delete_holiday", {"holiday_id": "halloween"}),
     ):
@@ -382,3 +384,100 @@ async def test_holiday_services_are_admin_only(hass, hass_admin_user):
             await hass.services.async_call(
                 DOMAIN, service, data, blocking=True, context=Context(user_id=user.id)
             )
+
+
+@pytest.mark.parametrize(
+    ("definition", "start", "end", "days"),
+    [
+        ({"date": "10-31"}, "2026-10-31", "2026-10-31", 11),
+        ({"date": "11 fourth-thu"}, "2026-11-26", "2026-11-26", 37),
+        (
+            {
+                "date": {
+                    "type": "span",
+                    "from_month": 12,
+                    "from_day": 24,
+                    "to_month": 1,
+                    "to_day": 2,
+                }
+            },
+            "2026-12-24",
+            "2027-01-02",
+            65,
+        ),
+        (
+            {"date": {"type": "relative", "month": 1, "day": 1, "offset_days": -3}},
+            "2026-12-29",
+            "2026-12-29",
+            70,
+        ),
+        ({"date": "02-29", "enabled": False}, "2027-02-28", "2027-02-28", 131),
+    ],
+)
+async def test_preview_dates_share_calendar_rules_without_mutation(
+    hass, freezer, definition, start, end, days
+):
+    freezer.move_to(datetime(2026, 10, 20, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE))
+    _, coordinator = await setup(hass)
+    previous = coordinator.data
+    stored = deepcopy(await coordinator.store.async_load())
+    definition = {"name": "Unsaved", **definition}
+    before = deepcopy(definition)
+    result = (await call(hass, "preview_holiday", {"holiday": definition}))["preview"]
+    assert result["start"] == start
+    assert result["end"] == end
+    assert result["days_until"] == days
+    assert result["enabled"] == definition.get("enabled", True)
+    assert not result["date_active"]
+    assert result["today"] == "2026-10-20"
+    assert result["timezone"] == str(dt_util.DEFAULT_TIME_ZONE)
+    assert coordinator.data is previous
+    assert await coordinator.store.async_load() == stored
+    assert definition == before
+
+
+async def test_preview_active_cross_year_span_ignores_override(hass, freezer):
+    freezer.move_to(datetime(2027, 1, 1, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE))
+    await setup(hass)
+    await hass.services.async_call(
+        DOMAIN, "set_override", {"mode": "force_off"}, blocking=True
+    )
+    result = (
+        await call(
+            hass,
+            "preview_holiday",
+            {
+                "holiday": {
+                    "name": "Season",
+                    "date": {
+                        "type": "span",
+                        "from_month": 12,
+                        "from_day": 24,
+                        "to_month": 1,
+                        "to_day": 2,
+                    },
+                    "active_hours": "17:00-22:00",
+                }
+            },
+        )
+    )["preview"]
+    assert result["date_active"]
+    assert result["days_until"] == 0
+    assert result["start"] == "2026-12-24"
+    assert not result["window_open"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"name": "Bad", "date": "02-30"},
+        {"name": "Bad", "date": "10-31", "active_hours": "sunset+1441 to sunrise"},
+        {"name": "Bad", "date": "10-31", "weekdays": ["oops"]},
+        [],
+        None,
+    ],
+)
+async def test_preview_rejects_invalid_drafts(hass, raw):
+    await setup(hass)
+    with pytest.raises((ServiceValidationError, vol.Invalid)):
+        await call(hass, "preview_holiday", {"holiday": raw})

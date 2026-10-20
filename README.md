@@ -23,6 +23,7 @@ The integration now also exposes a read-only **HA calendar**, correlated routine
 
 - [Getting started](docs/getting-started.md) — install → first holiday → first routine.
 - [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
+- [Sidebar editor](docs/editor.md) — HA-native controls, draft previews and safer editing.
 - [HA calendar](docs/calendar.md) — all-day holiday dates, queries and native triggers.
 - [Events & statistics](docs/observability.md) — lifecycle events, sensors and persistence.
 - [Routines](docs/routines.md) — schema, conditions, steps, overlap policy.
@@ -182,6 +183,7 @@ Tools, automations, scripts or the dashboard.
 | `list_holidays` | — | — (admin only; returns holidays + palettes) |
 | `save_holiday` | `holiday` (mapping) | — (admin only; full replacement by `id`) |
 | `delete_holiday` | `holiday_id` | — (admin only) |
+| `preview_holiday` | `holiday` (mapping) | — (admin only; read-only draft dates/status) |
 
 `run_sequence` runs an ad-hoc ordered list of routine steps (the same step grammar as a
 routine's `actions`) without storing a routine. `list_routines`, `save_routine` and
@@ -380,7 +382,9 @@ builders. In the **Routines** tab:
 - any item can be switched to **Advanced (JSON)** to edit the raw mapping when the guided
   form does not cover a case;
 - **Save** validates through the same parser as YAML import and returns errors as text;
-  **Save & run now** also fires the routine once; **Delete** removes it.
+  **Save & run now** requests execution (conditions/cooldown/policy still apply);
+  **Delete** removes it. Native entity pickers, holiday draft previews and editing
+  safeguards are described in the [editor guide](docs/editor.md).
 
 Administrator access is required. Saves are atomic and update live trigger subscriptions
 without an integration reload. YAML and the blueprints keep working alongside the editor.

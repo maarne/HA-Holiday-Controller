@@ -246,6 +246,13 @@ delete_holiday:
       selector:
         text:
 
+preview_holiday:
+  fields:
+    holiday:
+      required: true
+      selector:
+        object:
+
 upload_audio:
   fields:
     file_id:

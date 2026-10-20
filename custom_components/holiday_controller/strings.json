@@ -273,6 +273,13 @@
         "holiday": {"name": "Holiday", "description": "Full holiday definition (id, name, enabled, date, active_hours, weekdays, palette, scene)."}
       }
     },
+    "preview_holiday": {
+      "name": "Preview holiday",
+      "description": "Validate a holiday draft and preview its dates in HA's timezone without saving or activating anything. Administrator only.",
+      "fields": {
+        "holiday": {"name": "Holiday", "description": "Full unsaved holiday definition to preview."}
+      }
+    },
     "delete_holiday": {
       "name": "Delete holiday",
       "description": "Remove a stored holiday from the calendar. Administrator only.",

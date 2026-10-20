@@ -160,6 +160,29 @@ Deleting/recreating an ID cannot be updated by an old in-flight run. Add native 
 timestamp sensors, editor/API snapshots and live sensor/busy-entity lifecycle management.
 Docs: `docs/calendar.md` and `docs/observability.md`. Keep elapsed cooldown session-only.
 
+### Sidebar polish (second feature list: 2, 6, 9)
+
+- **2 — Native HA controls:** HA selectors for text/number/select/boolean/entity;
+  domain-filtered entity search and multi-target selection, friendly audio/palette
+  names, native themed buttons and accessible themed confirmation dialogs.
+- **6 — Holiday preview cards:** unsaved draft preview with enabled badge, current/
+  upcoming inclusive date span, countdown, HA timezone, readable windows/solar offsets
+  and weekdays. Admin `preview_holiday` is a read-only optional-response action using
+  the existing validated Python calendar evaluator, not a duplicate browser engine.
+  Debounced requests have generation guards; disabled drafts still preview dates.
+- **9 — Safer editing:** actual dirty detection (including invalid/unapplied JSON),
+  discard prompts for editor navigation/new/refresh/revert, bounded 100-snapshot
+  undo/redo, native beforeunload warning, inline validation and accessible feedback.
+  Save uses all current JSON buffers, never stale parsed values. Save/delete controls
+  lock during requests; failures retain draft/history. IDs remain stable on rename.
+  Browser warning cannot guarantee protection during HA SPA sidebar navigation;
+  explicitly documented, no autosave claims. Ctrl/Cmd+S saves; text-field undo retained.
+- Complete: **488 Python tests / 97.76% coverage**, **54 frontend tests**; lint,
+  hassfest and HACS green. Live native controls/dialogs, disabled solar previews,
+  inline date errors, JSON safety, save/delete and precise QA cleanup passed.
+  Original definitions unchanged; no integration errors/warnings/tracebacks.
+  Docs: `docs/editor.md`, updated setup/holiday/routine guides.
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user

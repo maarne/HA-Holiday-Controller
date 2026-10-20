@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Editor polish** — HA-native selectors, switches and themed buttons/dialogs,
+  friendly-name entity picking with multiple targets, and readable holiday draft
+  previews (dates, countdown, enabled state, hours/solar offsets and weekdays).
+  New admin-only `preview_holiday` validates without saving or activating anything.
+- **Safer editing** — dirty-state indicators and discard warnings, bounded undo/redo,
+  inline validation, consistent save notifications, keyboard save, and single-flight
+  saves/deletions. All visible JSON is honored on save; malformed/unapplied JSON
+  cannot silently fall back to old actions. Imported inferred IDs remain stable
+  when renaming display names.
 - **HA calendar** — a read-only all-day calendar for enabled holiday date rules,
   including overlapping/cross-year events, native event queries and calendar triggers.
 - **Routine lifecycle events** — correlated started/finished/failed events with run

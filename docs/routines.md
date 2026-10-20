@@ -1,5 +1,8 @@
 # Routines
 
+The sidebar uses HA-native entity pickers and editing controls, with undo/redo,
+inline errors and unsaved-change safeguards. See [Sidebar editor](editor.md).
+
 A **routine** is a named, reusable sequence: an optional set of triggers, an optional
 list of conditions, and an ordered list of actions (steps). Routines can be stored in
 `configuration.yaml` (imported on first start), created by the visual editor, or saved

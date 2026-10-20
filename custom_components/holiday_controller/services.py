@@ -45,6 +45,7 @@ from .parsers import (
     stored_holiday_id,
     stored_routine_id,
 )
+from .preview import holiday_preview
 from .runtime import async_execute_routine, ensure_enabled, get_coordinator, get_engine
 from .triggers import normalize_triggers
 
@@ -364,6 +365,14 @@ async def _async_handle_save_holiday(call: ServiceCall) -> dict[str, Any]:
     return {"holiday": saved}
 
 
+async def _async_handle_preview_holiday(call: ServiceCall) -> dict[str, Any]:
+    """Preview a validated draft without saving it or changing controller state."""
+    try:
+        return {"preview": holiday_preview(call.hass, call.data["holiday"])}
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ServiceValidationError(f"Invalid holiday: {err}") from err
+
+
 async def _async_handle_delete_holiday(call: ServiceCall) -> dict[str, Any]:
     """Delete a stored holiday by id."""
     coordinator = get_coordinator(call.hass)
@@ -476,6 +485,14 @@ def async_setup_actions(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
     # Holiday editing mirrors the routine trio (administrator only).
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "preview_holiday",
+        _async_handle_preview_holiday,
+        schema=SAVE_HOLIDAY_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     async_register_admin_service(
         hass,
         DOMAIN,

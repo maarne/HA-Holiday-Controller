@@ -158,6 +158,10 @@ actions. You can write it in YAML (above, in the same block) or build it visuall
 
 The editor covers the common shapes with guided fields; anything unusual can be edited
 as raw JSON per item.
+Fields now use HA's native controls and searchable entity pickers. Holiday drafts
+have date/window/countdown previews; both editors offer unsaved-change indicators,
+undo/redo and inline validation. See the [editor guide](editor.md) for safeguards
+and keyboard shortcuts.
 
 Each saved routine also gets **run count**, **last run** and **busy** entities, without
 a restart. The count increases when execution actually starts; skipped/cooldown requests
