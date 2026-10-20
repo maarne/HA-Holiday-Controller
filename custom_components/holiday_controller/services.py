@@ -38,6 +38,7 @@ from .const import (
     SERVICE_STOP_SOUND,
 )
 from .models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES
+from .overview import overview_snapshot
 from .palettes import fade_with_palette, prepare_steps
 from .parsers import (
     canonical_holiday,
@@ -263,6 +264,8 @@ async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
         )
     return {
         "routines": routines,
+        "overview": overview_snapshot(coordinator, engine),
+        "audio_max_bytes": get_catalog(call.hass).max_bytes,
         "holidays": [
             {"id": holiday.id, "name": holiday.name, "enabled": holiday.enabled}
             for holiday in data.get("holidays", [])
@@ -276,6 +279,10 @@ async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
                 "id": asset.id,
                 "name": asset.name,
                 "default_volume": asset.default_volume,
+                "tags": list(asset.tags),
+                "duration_s": asset.duration_s,
+                "size_bytes": asset.size_bytes,
+                "content_type": asset.content_type,
             }
             for asset in get_catalog(call.hass).assets
         ],

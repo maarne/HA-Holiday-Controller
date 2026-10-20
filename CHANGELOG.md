@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Overview dashboard** — effective holiday/window, next calendar event, live named
+  routine jobs, bounded latest-per-routine activity, library counts and master controls.
+- **Palette studio** — persistent palette management with normalized swatches,
+  gradients, color-stop editing and a browser-only fade simulator using the real frame
+  planner. New admin `list_palettes` / `save_palette` / `delete_palette` / `preview_palette`.
+  Palette IDs remain case-sensitive; default changes are atomic with shared storage.
+- **Integrated audio browser** — search, duration/format/size/tags, native local
+  playback, metadata/default-volume editing and sequential drag-and-drop uploads
+  through HA's existing authenticated upload and catalog validation APIs. One preview
+  at a time, with cleanup/URL revocation, separate from real media-player playback.
 - **Editor polish** — HA-native selectors, switches and themed buttons/dialogs,
   friendly-name entity picking with multiple targets, and readable holiday draft
   previews (dates, countdown, enabled state, hours/solar offsets and weekdays).

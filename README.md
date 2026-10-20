@@ -18,12 +18,16 @@ Per-routine **cooldown** also prevents repeated manual/motion requests from rest
 an effect; configure seconds in the editor or `cooldown: 60` in a routine definition.
 The integration now also exposes a read-only **HA calendar**, correlated routine
 **lifecycle events**, and persistent per-routine **run-count/last-run sensors**.
+The new **Overview**, **Palettes** and **Audio** tabs add a dashboard, visual palette
+designer/browser-only fade simulator, and searchable sound library with local previews
+and drag-and-drop uploads. See [Overview and studio](docs/studio.md).
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — install → first holiday → first routine.
 - [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
 - [Sidebar editor](docs/editor.md) — HA-native controls, draft previews and safer editing.
+- [Overview and studio](docs/studio.md) — dashboard, palette designer/simulator and audio browser.
 - [HA calendar](docs/calendar.md) — all-day holiday dates, queries and native triggers.
 - [Events & statistics](docs/observability.md) — lifecycle events, sensors and persistence.
 - [Routines](docs/routines.md) — schema, conditions, steps, overlap policy.
@@ -184,6 +188,10 @@ Tools, automations, scripts or the dashboard.
 | `save_holiday` | `holiday` (mapping) | — (admin only; full replacement by `id`) |
 | `delete_holiday` | `holiday_id` | — (admin only) |
 | `preview_holiday` | `holiday` (mapping) | — (admin only; read-only draft dates/status) |
+| `list_palettes` | — | — (admin only; definitions + RGB swatches) |
+| `save_palette` | `palette` (mapping) | — (admin only; replacement by case-sensitive ID) |
+| `delete_palette` | `palette_id` | — (admin only; does not rewrite references) |
+| `preview_palette` | `palette` (mapping) | `simulation` (mode, curve, duration, cycles; admin only, no device actions) |
 
 `run_sequence` runs an ad-hoc ordered list of routine steps (the same step grammar as a
 routine's `actions`) without storing a routine. `list_routines`, `save_routine` and

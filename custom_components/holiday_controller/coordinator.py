@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .calendar import HolidayOccurrence, find_active_holiday, is_within_window
 from .const import DATA_ENGINE, DOMAIN, OVERRIDE_MODES, UPDATE_INTERVAL_SECONDS
-from .palettes import palettes_from_list
+from .palettes import canonical_palette, palettes_from_list
 from .parsers import (
     canonical_holiday,
     canonical_routine,
@@ -282,6 +282,51 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return True
 
     # ------------------------------------------------------------------
+    # Palette management uses the same transaction lock as holiday/routine edits.
+    # IDs intentionally remain case-sensitive, matching runtime palette resolution.
+    async def async_save_palette(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist a validated palette; at most one explicit default after a save."""
+        return await async_finish_transaction(
+            self._async_edit_palette(canonical_palette(raw))
+        )
+
+    async def async_delete_palette(self, palette_id: str) -> bool:
+        """Remove a palette without rewriting references or in-flight fades."""
+        if not palette_id.strip():
+            raise ValueError("Palette ID must not be empty")
+        return await async_finish_transaction(
+            self._async_edit_palette(None, palette_id)
+        )
+
+    async def _async_edit_palette(
+        self, saved: dict[str, Any] | None, delete_id: str | None = None
+    ) -> Any:
+        async with self._store_lock:
+            if self._closing:
+                raise ValueError("Controller is unloading")
+            stored = dict(await self.store.async_load() or {})
+            entries = []
+            found = False
+            for raw in stored.get("palettes") or []:
+                if isinstance(raw, Mapping) and raw.get("id") == (
+                    saved["id"] if saved else delete_id
+                ):
+                    if saved is not None and not found:
+                        entries.append(saved)
+                    found = True
+                else:
+                    if saved and saved["default"] and isinstance(raw, Mapping):
+                        raw = {**raw, "default": False}
+                    entries.append(raw)
+            if saved is None and not found:
+                return False
+            if saved is not None and not found:
+                entries.append(saved)
+            stored["palettes"] = entries
+            await self.store.async_save(stored)
+            self.async_set_updated_data(self._evaluate(stored))
+            return saved if saved is not None else True
+
     # Precise window-boundary refresh (Phase 6)
     # ------------------------------------------------------------------
 

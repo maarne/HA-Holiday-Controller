@@ -6,8 +6,10 @@ public `/local/` directory and no separate server.
 
 ## Adding sounds
 
-1. **Developer Tools → Actions → Holiday Automation Controller: Upload audio**, then use
-   the **Audio file** picker (administrator required).
+1. **Holiday Controller → Audio → Upload audio**, or drag files onto the upload
+   area (administrator required). The library supports search, local browser previews,
+   duration/format information and metadata editing; see [Studio](studio.md).
+   **Developer Tools → Actions → Upload audio** remains available too.
 2. Or import from a URL:
 
    ```yaml
@@ -28,7 +30,7 @@ routine step.
 
 > **HA limitation:** the Media panel's native Upload/Delete buttons only apply to
 > “My media”, not to custom media sources. That is why upload uses HA's native Actions
-> file picker. In YAML, `file_id` is the temporary handle returned by HA's
+> file picker or the integration's own Audio tab. In YAML, `file_id` is the temporary handle returned by HA's
 > `POST /api/file_upload`, not a filesystem path — handles are single-use.
 
 ## Formats and limits

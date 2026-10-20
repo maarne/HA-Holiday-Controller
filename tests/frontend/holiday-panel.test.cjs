@@ -26,6 +26,10 @@ class Node {
     if (index >= 0) this.children[index] = newChild;
   }
   setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  pause() { this.paused = true; }
+  load() {}
+  play() { this.paused = false; return Promise.resolve(); }
   addEventListener(name, callback) { this.listeners[name] = callback; }
   attachShadow() { return this.shadowRoot = new Node("shadow-root"); }
   querySelectorAll(selector) { return descendants(this).slice(1).filter(node => selector.split(",").map(s => s.trim()).includes(node.tagName)); }
@@ -34,6 +38,8 @@ class Node {
 
 function load({ dialogs = false } = {}) {
   const registry = new Map();
+  const objectURLs = { created: [], revoked: [] };
+  const frames = new Map();
   const context = vm.createContext({
     HTMLElement: Node,
     document: { createElement: tag => {
@@ -54,16 +60,22 @@ function load({ dialogs = false } = {}) {
       get: name => registry.get(name),
       define: (name, ctor) => registry.set(name, ctor),
     },
-    window: { confirm: () => true },
+    window: { confirm: () => true, matchMedia: () => ({matches:false}),
+      requestAnimationFrame: callback => { const id=frames.size+1;frames.set(id,callback);return id; },
+      cancelAnimationFrame: id => frames.delete(id) },
     setTimeout: () => 1,
     clearTimeout: () => {},
+    AbortController,
+    FormData,
+    URL: {createObjectURL: blob => {const url=`blob:qa-${objectURLs.created.length}`;objectURLs.created.push(url);return url;},revokeObjectURL: url=>objectURLs.revoked.push(url)},
+    performance: { now: () => 0 },
   });
   const source = fs.readFileSync(
     path.join(__dirname, "../../custom_components/holiday_controller/panel/holiday-panel.js"),
     "utf8",
   );
   vm.runInContext(source, context);
-  return { Panel: registry.get("holiday-panel"), window: context.window };
+  return { Panel: registry.get("holiday-panel"), window: context.window, objectURLs, frames };
 }
 
 const RESPONSE = {
@@ -101,7 +113,7 @@ async function flush() {
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 async function setup(overrides = {}, options = {}) {
-  const { Panel, window } = load(options);
+  const { Panel, window, objectURLs, frames } = load(options);
   const calls = [];
   const panel = new Panel();
   const hass = {
@@ -114,7 +126,10 @@ async function setup(overrides = {}, options = {}) {
       calls.push([service, data, returnResponse]);
       if (service === "list_routines") return { response: RESPONSE };
       if (service === "list_holidays") return { response: HOLIDAY_RESPONSE };
+      if (service === "list_palettes") return { response: { palettes: [{ id:"spooky", name:"Spooky", valid:true, definition:{id:"spooky",name:"Spooky",colors:["orange","purple"],default:false},rgb_colors:[[255,128,0],[128,0,255]] }] } };
       if (service === "save_holiday") return { response: { holiday: data.holiday } };
+      if (service === "save_palette") return { response: { palette: data.palette } };
+      if (service === "update_audio") return { response: { asset: {id:data.asset_id,...data} } };
       if (service === "delete_holiday") return { response: { deleted: data.holiday_id } };
       if (service === "save_routine") return { response: { routine: data.routine } };
       if (service === "delete_routine") return { response: { deleted: data.routine_id } };
@@ -124,7 +139,8 @@ async function setup(overrides = {}, options = {}) {
   };
   panel.hass = hass;
   await flush();
-  return { panel, calls, window };
+  await panel._switchView("routines");
+  return { panel, calls, window, objectURLs, frames };
 }
 
 test("registers a discoverable panel web component", () => {
@@ -792,4 +808,132 @@ test("malformed raw list items stay repairable rather than crashing the builder"
   panel._draft.actions = [null];
   assert.doesNotThrow(() => panel._renderEditor());
   assert.ok(descendants(panel._editor).filter(node => node.tagName === "textarea").length >= 2);
+});
+
+const SIMULATION = {rgb_colors:[[255,128,0],[128,0,255]],duration:3,frames:[
+  {time:0,brightness:0,rgb_color:[255,128,0]},
+  {time:1.5,brightness:128,rgb_color:[191,64,128]},
+  {time:3,brightness:255,rgb_color:[128,0,255]},
+]};
+
+test("overview is the landing page and shows status, calendar and bounded latest activity", async () => {
+  const { Panel } = load();
+  assert.equal(new Panel()._view,"overview");
+  const { panel } = await setup();
+  await panel._switchView("overview");
+  await flush();
+  panel._data.overview={current_holiday:{name:"Halloween"},next_event:{name:"Christmas",start:"2026-12-25",days_until:66},in_window:true,job_count:1,jobs:[{name:"Scare",status:"pending"}],activity:[{name:"Scare",status:"done",run_count:3,timestamp:"2026-10-20"}],override_mode:"auto"};
+  panel._renderOverviewStatus();
+  const content=descendants(panel._overview).map(n=>n.textContent).join(" ");
+  assert.match(content,/Halloween/);assert.match(content,/Christmas/);assert.match(content,/Scare · Queued/);assert.match(content,/3 runs/);
+  assert.equal(panel._cols.hidden,true);
+});
+
+test("overview controls use real public APIs but reject invalid choices before sending", async () => {
+  const {panel,calls}=await setup();
+  await panel._switchView("overview");await flush();
+  await panel._applyControl("set_master_volume",{volume_level:2});
+  await panel._applyControl("set_override",{mode:"force_on",holiday_id:""});
+  assert.ok(!calls.some(([name])=>name==="set_master_volume"||name==="set_override"));
+  await panel._applyControl("set_override",{mode:"auto"});
+  assert.ok(calls.some(([name,data,response])=>name==="set_override"&&data.mode==="auto"&&response===false));
+});
+
+test("palette studio supports color changes, order, undo and persistent save via API", async () => {
+  const {panel,calls}=await setup();
+  await panel._switchView("palettes");await panel._selectRoutine("spooky");
+  change(fieldInput(panel,"Color 1"),"#ff0000");
+  assert.equal(panel._draft.colors[0],"#ff0000");
+  panel._historyStep(-1);assert.equal(panel._draft.colors[0],"orange");
+  descendants(panel._editor).find(n=>n.attributes["aria-label"]==="Move color 1 down").listeners.click();
+  assert.deepEqual(plain(panel._draft.colors),["purple","orange"]);
+  await panel._save();
+  assert.deepEqual(plain(calls.find(([name])=>name==="save_palette")[1].palette.colors),["purple","orange"]);
+});
+
+test("palette preview uses bounded planner frames and never calls a device service", async () => {
+  const {panel,calls}=await setup();await panel._switchView("palettes");await panel._selectRoutine("spooky");
+  const original=panel._hass.callService;
+  panel._hass.callService=async(...args)=>args[1]==="preview_palette"?{response:SIMULATION}:original(...args);
+  await panel._loadPalettePreview();panel._drawSimulation(0.5);
+  assert.equal(panel._simulationLight.style.backgroundColor,"rgb(191,64,128)");
+  assert.match(panel._simulationCaption.textContent,/50%/);
+  assert.match(panel._gradient.style.background,/linear-gradient/);
+  assert.ok(!calls.some(([name])=>["fade","run_routine","play_sound","run_sequence"].includes(name)));
+});
+
+test("simulation respects reduced motion and cancels its animation on navigation", async () => {
+  const {panel,window,frames}=await setup();await panel._switchView("palettes");await panel._selectRoutine("spooky");
+  panel._paletteResult=SIMULATION;window.matchMedia=()=>({matches:true});panel._playSimulation();
+  assert.equal(frames.size,0);assert.match(panel._message.text,/Reduced motion/);
+  window.matchMedia=()=>({matches:false});panel._playSimulation();assert.equal(frames.size,1);
+  await panel._switchView("routines");assert.equal(frames.size,0);
+});
+
+test("old palette preview responses do not replace a changed draft", async () => {
+  const {panel}=await setup();await panel._switchView("palettes");await panel._selectRoutine("spooky");
+  let release;panel._hass.callService=()=>new Promise(resolve=>{release=resolve;});
+  const pending=panel._loadPalettePreview();panel._previewGeneration++;
+  release({response:SIMULATION});await pending;assert.equal(panel._paletteResult,null);
+});
+
+test("audio cards search names/tags, show metadata and edit through update_audio", async () => {
+  const {panel,calls}=await setup();panel._data.audio=[{...RESPONSE.audio[0],tags:["porch"],duration_s:2.5,content_type:"audio/wav",size_bytes:1024}];
+  await panel._switchView("audio");
+  assert.match(descendants(panel._list).map(n=>n.textContent).join(" "),/2.5s · audio\/wav/);
+  panel._audioSearch="nope";panel._renderList();assert.match(panel._list.children[0].textContent,/No matching/);
+  panel._audioSearch="porch";panel._renderList();assert.ok(descendants(panel._list).some(n=>n.tagName==="audio"));
+  await panel._selectRoutine("boo");change(fieldInput(panel,"Name"),"Renamed");change(fieldInput(panel,"Default playback"),0.4);await panel._save();
+  const update=calls.find(([name])=>name==="update_audio")[1];assert.equal(update.asset_id,"boo");assert.equal(update.name,"Renamed");assert.equal(update.default_volume,0.4);
+});
+
+test("browser-only audio uses authenticated fetch, one player and revokes blob URLs on leaving", async () => {
+  const {panel,objectURLs,calls}=await setup();await panel._switchView("audio");
+  let path;panel._hass.fetchWithAuth=async url=>{path=url;return {ok:true,blob:async()=>new Blob(["audio"])};};
+  const first=new Node("audio"),second=new Node("audio");
+  await panel._previewAudio({id:"boo"},first);assert.equal(first.paused,false);assert.equal(first.volume,0.25);assert.equal(path,"/api/holiday_controller/audio/boo");
+  await panel._previewAudio({id:"other"},second);assert.equal(first.paused,true);assert.equal(objectURLs.revoked.length,1);
+  await panel._switchView("routines");assert.equal(second.paused,true);assert.equal(objectURLs.revoked.length,2);
+  assert.ok(!calls.some(([name])=>name==="play_sound"));
+});
+
+test("audio loading races and failures cannot resurrect playback or expose response data", async () => {
+  const {panel,objectURLs}=await setup();await panel._switchView("audio");let release;
+  panel._hass.fetchWithAuth=()=>new Promise(resolve=>{release=resolve;});
+  const pending=panel._previewAudio({id:"boo"},new Node("audio"));await panel._switchView("routines");
+  release({ok:true,blob:async()=>new Blob(["audio"])});await pending;assert.equal(objectURLs.created.length,0);
+  await panel._switchView("audio");panel._hass.fetchWithAuth=async()=>{throw new Error("secret-token");};
+  await panel._previewAudio({id:"boo"},new Node("audio"));assert.ok(!panel._message.text.includes("secret-token"));
+});
+
+test("audio uploads use native staging, retain validation, and report partial batch failures", async () => {
+  const {panel,calls}=await setup();await panel._switchView("audio");
+  let uploads=0;panel._hass.fetchWithAuth=async(url,options)=>{assert.equal(url,"/api/file_upload");assert.equal(options.method,"POST");uploads++;return {ok:true,json:async()=>({file_id:"staged"})};};
+  const file=new File(["wav"],"sound.wav");const invalid=new File(["bad"],"bad.exe");
+  await panel._uploadAudio([file,invalid]);assert.equal(uploads,1);assert.ok(calls.some(([name,data])=>name==="upload_audio"&&data.file_id==="staged"));
+  assert.match(panel._message.text,/1 file\(s\) uploaded/);assert.match(panel._message.text,/bad.exe/);assert.equal(panel._pending,false);
+});
+
+test("palette and audio deletions warn before removing referenced library items", async () => {
+  const {panel,calls,window}=await setup();let warning="";window.confirm=message=>{warning=message;return true;};
+  await panel._switchView("palettes");await panel._selectRoutine("spooky");await panel._delete();
+  assert.match(warning,/references are not rewritten/);assert.ok(calls.some(([name,data])=>name==="delete_palette"&&data.palette_id==="spooky"));
+  await panel._switchView("audio");await panel._selectRoutine("boo");await panel._delete();assert.ok(calls.some(([name,data])=>name==="delete_audio"&&data.asset_id==="boo"));
+});
+
+test("autoplay restrictions retain the authenticated blob for a manual Play click", async () => {
+  const {panel,objectURLs}=await setup();await panel._switchView("audio");
+  panel._hass.fetchWithAuth=async()=>({ok:true,blob:async()=>new Blob(["audio"])});
+  const audio=new Node("audio");audio.play=async()=>{throw Object.assign(new Error("blocked"),{name:"NotAllowedError"});};
+  await panel._previewAudio({id:"boo"},audio);
+  assert.equal(objectURLs.created.length,1);assert.equal(objectURLs.revoked.length,0);assert.match(panel._message.text,/Press Play/);
+  await panel._switchView("routines");assert.equal(objectURLs.revoked.length,1);
+});
+
+test("audio batches are bounded and empty default volumes cannot silently retain old values", async () => {
+  const {panel,calls}=await setup();await panel._switchView("audio");
+  await panel._uploadAudio(Array.from({length:11},()=>new File(["wav"],"sound.wav")));
+  assert.match(panel._message.text,/at most 10/);assert.ok(!calls.some(([name])=>name==="upload_audio"));
+  await panel._selectRoutine("boo");change(fieldInput(panel,"Default playback"),"");
+  assert.equal(await panel._save(),null);assert.ok(!calls.some(([name])=>name==="update_audio"));
 });

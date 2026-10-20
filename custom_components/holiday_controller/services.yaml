@@ -246,6 +246,32 @@ delete_holiday:
       selector:
         text:
 
+list_palettes: {}
+
+save_palette:
+  fields:
+    palette:
+      required: true
+      selector:
+        object:
+
+delete_palette:
+  fields:
+    palette_id:
+      required: true
+      selector:
+        text:
+
+preview_palette:
+  fields:
+    palette:
+      required: true
+      selector:
+        object:
+    simulation:
+      selector:
+        object:
+
 preview_holiday:
   fields:
     holiday:

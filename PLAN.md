@@ -183,6 +183,38 @@ Docs: `docs/calendar.md` and `docs/observability.md`. Keep elapsed cooldown sess
   Original definitions unchanged; no integration errors/warnings/tracebacks.
   Docs: `docs/editor.md`, updated setup/holiday/routine guides.
 
+### Overview and studio (second feature list: 1, 4, 5)
+
+- **1 — Overview:** default landing tab, current effective holiday/window, next enabled
+  calendar event independent of override, active/queued named routine jobs, master
+  controls and library counts. Live status follows controller/statistics entity changes,
+  including renamed sensors; Refresh overview reloads all libraries. Latest-per-routine
+  activity capped at20 and job display capped at50; true job total retained. No unbounded
+  activity/history store. Extend admin list_routines with overview and public audio
+  metadata/size limit; no new public HTTP endpoint.
+- **4 — Palette studio:** persistent admin list/save/delete/preview_palette actions,
+  shared holiday/routine storage lock, stable case-sensitive IDs (matching existing
+  runtime), 1–64 validated colors, preserved metadata/order, atomic default clearing.
+  Deletion does not rewrite references or alter already-snapshotted fades. Normalized
+  swatches/gradients, color pickers/order editing and existing dirty/undo safeguards.
+  Pure actual fade planner returns at most121 preview frames for 0.1–30s fade-in/out/
+  cycle, with curves/cycles; no actual entity/job/device calls. Explicit browser-only
+  animation/scrubbing, reduced-motion support and cleanup on edits/navigation.
+- **5 — Audio browser:** searchable names/IDs/tags; duration/MIME/size; native local
+  playback through authenticated fetch → blob URL (never tokens in src, never real
+  HA players). One preview at a time, starting volume25%, abort/revoke on replacement/
+  filtering/navigation/disconnect; autoplay restrictions retain manual Play fallback.
+  Stable-ID name/tag/default-volume editing through existing update_audio; sequential
+  up-to10-file drag/drop/native uploads through HA file staging + existing upload_audio,
+  preserving server content/size/security validation and deduplication. Partial failures
+  reported; UI locks during mutations and dirty metadata requires discard approval.
+- Complete: **522 Python tests / 97.85% coverage**, **67 frontend tests**, lint/hassfest/
+  HACS green. Live palette planning/animation without device jobs, authenticated WAV
+  upload/local playback, metadata edits, live overview activity and restart persistence
+  passed. Temporary palette/audio/delay-only routine removed, original definitions
+  verified by identical before/after hash; registry cleanup automatic; logs clean.
+  Docs: `docs/studio.md`, linked from editor, setup, audio, fades and README.
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user

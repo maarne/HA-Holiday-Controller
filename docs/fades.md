@@ -60,6 +60,10 @@ calls, so the result looks smooth without flooding.
 
 ## Palettes
 
+Create/edit palettes and preview their fades safely in **Holiday Controller →
+Palettes**. See [Overview and studio](studio.md) for the designer, simulation and
+admin management API. The simulator never starts a real fade or controls a device.
+
 Fades can source their colours from a palette instead of an explicit `colors` list.
 Precedence for a fade is:
 

@@ -35,6 +35,7 @@ from .const import (
 )
 from .coordinator import HolidayControllerCoordinator
 from .media_source import AudioFileView
+from .palette_services import async_setup_palette_services
 from .parsers import stored_routine_id
 from .services import async_setup_actions
 from .store import HolidayStore
@@ -68,6 +69,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # "not loaded"), so the domain is always usable from Developer Tools.
     async_setup_actions(hass)
     async_setup_audio_services(hass)
+    async_setup_palette_services(hass)
     hass.http.register_view(AudioFileView(hass))
     await hass.http.async_register_static_paths(
         [

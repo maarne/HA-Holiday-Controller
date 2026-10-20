@@ -310,6 +310,11 @@ logger:
 
 ## Where things are stored
 
+The sidebar now opens on **Overview**. Use **Palettes** to save reusable color sets
+and safely simulate fades, and **Audio** to upload/search/edit sounds and preview
+them locally. These previews never control lights or HA media players. See the
+[Overview and studio guide](studio.md).
+
 | Data | Location | In backups? |
 |---|---|---|
 | Holidays & routines | `.storage/holiday_controller` | yes |

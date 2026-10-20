@@ -177,7 +177,12 @@ class HolidayPanel extends HTMLElement {
     this._message = null;
     this._built = false;
     this._raw = {};
-    this._view = "routines";
+    this._view = "overview";
+    this._paletteEntries = [];
+    this._audioSearch = "";
+    this._browserVolume = 0.25;
+    this._audioGeneration = 0;
+    this._simulationOptions = { mode: "fade_in", duration: 3, curve: "linear", cycles: 1 };
     this._holidayEntries = [];
     this._holidayRawArea = null;
     this._buffers = {};
@@ -200,6 +205,9 @@ class HolidayPanel extends HTMLElement {
     clearTimeout(this._previewTimer);
     this._previewGeneration++;
     this._dialog?.close();
+    this._stopSimulation();
+    this._stopAudio();
+    clearTimeout(this._overviewTimer);
   }
 
   set hass(hass) {
@@ -207,6 +215,14 @@ class HolidayPanel extends HTMLElement {
     if (!this._built && hass) this._build();
     // Keep friendly names, availability and localized selector labels current.
     for (const selector of this.shadowRoot.querySelectorAll?.("ha-selector") || []) selector.hass = hass;
+    if (this._view === "overview") {
+      const key = Object.entries(hass?.states || {}).filter(([id, state]) => state.attributes?.domain === DOMAIN || id.includes("holiday_automation_controller") || state.attributes?.routine_id).map(([id, state]) => `${id}:${state.last_updated}`).join("|");
+      if (key !== this._overviewKey) {
+        this._overviewKey = key;
+        clearTimeout(this._overviewTimer);
+        this._overviewTimer = setTimeout(() => this._refreshOverview(), 300);
+      }
+    }
   }
 
   set panel(panel) {
@@ -269,6 +285,26 @@ class HolidayPanel extends HTMLElement {
       dialog::backdrop { background:rgba(0,0,0,.45); }
       dialog h2 { margin-top:0; text-transform:none; color:var(--primary-text-color); }
       .msg { overflow-wrap:anywhere; }
+      [hidden] { display:none !important; }
+      .dashboard { margin-top:16px; }
+      .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+      .metric { padding:16px; border:1px solid var(--divider-color); border-radius:12px; overflow-wrap:anywhere; }
+      .metric strong { display:block; font-size:1.2rem; margin:8px 0; }
+      .activity { list-style:none; padding:0; }
+      .activity li { padding:10px 0; border-bottom:1px solid var(--divider-color); }
+      .swatches { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+      .swatch { width:32px; height:32px; border:1px solid var(--divider-color); border-radius:8px; }
+      .gradient { height:40px; border-radius:10px; border:1px solid var(--divider-color); margin:12px 0; }
+      .simulation { background:#101010; border-radius:12px; padding:20px; text-align:center; }
+      .simulation-light { width:100px; height:100px; border-radius:50%; margin:auto; border:1px solid #888; }
+      .simulation-caption { color:#fff; }
+      .color-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+      .color-row .field { flex:1 1 150px; }
+      input[type=color] { width:48px; height:40px; padding:2px; }
+      audio { width:100%; min-width:0; margin:8px 0; }
+      .audio-card { padding:12px 0; border-bottom:1px solid var(--divider-color); overflow-wrap:anywhere; }
+      .drop-zone { padding:14px; margin:10px 0; border:2px dashed var(--divider-color); border-radius:12px; }
+      .drop-zone:focus-visible { outline:2px solid var(--primary-color); }
     `;
     const wrap = el("div", undefined, "wrap");
     this._title = el("h1", "Holiday Controller");
@@ -277,8 +313,8 @@ class HolidayPanel extends HTMLElement {
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "Controller editors");
     this._tabs = {};
-    for (const view of ["routines", "holidays"]) {
-      const button = el("button", view === "routines" ? "Routines" : "Holidays");
+    for (const view of ["overview", "routines", "holidays", "palettes", "audio"]) {
+      const button = el("button", view[0].toUpperCase() + view.slice(1));
       button.type = "button";
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(view === this._view));
@@ -298,7 +334,7 @@ class HolidayPanel extends HTMLElement {
     const left = el("div", undefined, "card");
     this._newBtn = el("button", "＋ New routine", "primary");
     this._newBtn.type = "button";
-    this._newBtn.addEventListener("click", () => this._view === "holidays" ? this._newHoliday() : this._newRoutine());
+    this._newBtn.addEventListener("click", () => this._view === "audio" ? this._fileInput.click() : this._view === "palettes" ? this._newPalette() : this._view === "holidays" ? this._newHoliday() : this._newRoutine());
     const refresh = el("button", "Refresh");
     refresh.type = "button";
     refresh.addEventListener("click", async () => {
@@ -309,9 +345,33 @@ class HolidayPanel extends HTMLElement {
       }
     });
     this._list = el("div");
-    left.append(this._newBtn, refresh, this._list);
+    this._audioTools = el("div");
+    this._fileInput = el("input");
+    this._fileInput.type = "file";
+    this._fileInput.multiple = true;
+    this._fileInput.accept = ".mp3,.wav,.ogg,.flac,.m4a";
+    this._fileInput.hidden = true;
+    this._fileInput.addEventListener("change", () => {
+      const files = [...this._fileInput.files];
+      this._fileInput.value = "";
+      this._uploadAudio(files);
+    });
+    const search = el("ha-selector");
+    search.hass = this._hass;
+    search.selector = { text: {} };
+    search.label = "Search audio names, IDs or tags";
+    search.addEventListener("value-changed", event => { this._audioSearch = String(event.detail.value || ""); this._renderList(); });
+    const drop = el("div", "Drop audio files here, or choose Upload audio. Files are validated by HA.", "drop-zone");
+    drop.addEventListener("dragover", event => { event.preventDefault(); });
+    drop.addEventListener("drop", event => { event.preventDefault(); if (this._view === "audio") this._uploadAudio([...event.dataTransfer.files]); });
+    this._audioTools.append(search, drop, this._fileInput);
+    left.append(this._newBtn, refresh, this._audioTools, this._list);
     this._editor = el("div", undefined, "card");
     cols.append(left, this._editor);
+    this._cols = cols;
+    this._overview = el("section", undefined, "dashboard card");
+    this._overview.setAttribute("aria-label", "Controller overview");
+    wrap.append(this._overview);
     wrap.append(cols);
     this.shadowRoot.append(style, wrap);
     this._editor.addEventListener("keydown", event => {
@@ -331,9 +391,10 @@ class HolidayPanel extends HTMLElement {
     this._loading = true;
     this._setPending(this._pending);
     try {
-      const [result, holidayResult] = await Promise.all([
-        this._call("list_routines", {}), this._call("list_holidays", {}),
+      const [result, holidayResult, paletteResult] = await Promise.all([
+        this._call("list_routines", {}), this._call("list_holidays", {}), this._call("list_palettes", {}),
       ]);
+      this._paletteEntries = paletteResult?.palettes || [];
       this._holidayEntries = holidayResult?.holidays || [];
       this._data = {
         routines: result?.routines || [],
@@ -341,6 +402,7 @@ class HolidayPanel extends HTMLElement {
         palettes: result?.palettes || [],
         audio: result?.audio || [],
         policies: result?.policies || ["interrupt", "skip", "queue"],
+        overview: result?.overview || {}, audio_max_bytes: result?.audio_max_bytes || 20 * 1024 * 1024,
       };
       if (this._selected && !this._entries().some((r) => r.id === this._selected)) {
         this._selected = null;
@@ -359,7 +421,7 @@ class HolidayPanel extends HTMLElement {
 
   _applySelected() {
     const entry = this._entries().find((r) => r.id === this._selected);
-    if (entry) this._draft = this._view === "holidays"
+    if (entry) this._draft = this._view === "audio" ? this._clone(entry) : this._view === "holidays"
       ? this._holidayDefinition(entry.definition) : this._clone(entry.definition);
     if (entry && this._draft && typeof this._draft === "object" && !Array.isArray(this._draft)) this._draft.id = entry.id;
     this._holidayRawArea = null;
@@ -368,13 +430,15 @@ class HolidayPanel extends HTMLElement {
   }
 
   _entries() {
-    return this._view === "holidays" ? this._holidayEntries : this._data.routines;
+    return this._view === "palettes" ? this._paletteEntries : this._view === "audio" ? this._data.audio : this._view === "holidays" ? this._holidayEntries : this._data.routines;
   }
 
   async _switchView(view) {
     if (view === this._view) return;
     if (this._pending || this._loading) return;
     if (this._dirty() && !await this._confirm("Unsaved changes", "Switch editor and discard unsaved changes?")) return;
+    this._stopAudio();
+    this._stopSimulation();
     this._view = view;
     this._selected = null;
     this._draft = null;
@@ -386,10 +450,11 @@ class HolidayPanel extends HTMLElement {
       button.className = key === view ? "primary" : "";
       button.appearance = key === view ? "accent" : "plain";
     }
-    this._newBtn.textContent = view === "holidays" ? "＋ New holiday" : "＋ New routine";
+    this._newBtn.textContent = view === "audio" ? "Upload audio" : view === "palettes" ? "＋ New palette" : view === "holidays" ? "＋ New holiday" : "＋ New routine";
     this._setMessage(null);
     this._renderList();
     this._renderEditor();
+    if (view === "overview") this._refreshOverview();
   }
 
   async _newHoliday() {
@@ -464,6 +529,7 @@ class HolidayPanel extends HTMLElement {
     }
     this._updateEditState();
     if (this._view === "holidays") this._schedulePreview();
+    if (this._view === "palettes") this._schedulePalettePreview();
   }
 
   _updateEditState() {
@@ -547,6 +613,8 @@ class HolidayPanel extends HTMLElement {
   _renderList() {
     if (!this._list) return;
     this._list.replaceChildren();
+    this._audioTools.hidden = this._view !== "audio";
+    if (this._view === "audio") return this._renderAudioList();
     if (!this._entries().length) {
       this._list.append(el("p", `No ${this._view} yet. Create one to get started.`, "muted"));
       return;
@@ -554,12 +622,13 @@ class HolidayPanel extends HTMLElement {
     for (const routine of this._entries()) {
       const button = el("button", undefined, "routine-btn");
       button.type = "button";
-      const suffix = !routine.valid ? " (invalid)" : routine.enabled === false ? " — disabled" : routine.busy ? " — running" : "";
+      const suffix = routine.valid === false ? " (invalid)" : routine.enabled === false ? " — disabled" : routine.busy ? " — running" : "";
       button.textContent = `${routine.name || routine.id}${suffix}`;
       button.setAttribute("aria-pressed", String(routine.id === this._selected));
       button.appearance = routine.id === this._selected ? "accent" : "plain";
       button.addEventListener("click", () => this._selectRoutine(routine.id));
       this._list.append(button);
+      if (this._view === "palettes") this._list.append(this._swatches(routine.rgb_colors || []));
     }
   }
 
@@ -569,7 +638,13 @@ class HolidayPanel extends HTMLElement {
     this._fields = [];
     this._raw = {};
     this._editor.replaceChildren();
+    this._stopSimulation();
+    this._overview.hidden = this._view !== "overview";
+    this._cols.hidden = this._view === "overview";
+    if (this._view === "overview") return this._renderOverview();
     if (this._draft !== null) this._editor.append(this._editBar());
+    if (this._view === "palettes") return this._renderPaletteEditor();
+    if (this._view === "audio") return this._renderAudioEditor();
     if (this._view === "holidays") return this._renderHolidayEditor();
     if (!this._draft) {
       this._editor.append(el("div", "Select a routine to edit, or create a new one.", "empty"));
@@ -731,6 +806,340 @@ class HolidayPanel extends HTMLElement {
     const target = index + delta;
     [list[index], list[target]] = [list[target], list[index]];
     this._renderEditor();
+  }
+
+  /* --------------------------------------------------------- overview */
+
+  async _refreshOverview() {
+    if (this._view !== "overview" || this._loading || this._pending) return;
+    if (this._overviewRefreshing) { this._overviewAgain = true; return; }
+    this._overviewRefreshing = true;
+    try {
+      const result = await this._call("list_routines", {});
+      if (this._view !== "overview") return;
+      this._data.overview = result.overview || {};
+      this._data.routines = result.routines || [];
+      this._renderOverviewStatus();
+    } catch (error) {
+      if (this._view === "overview") this._setMessage("Could not refresh overview. Use Refresh to retry.", true);
+    } finally {
+      this._overviewRefreshing = false;
+      if (this._overviewAgain) { this._overviewAgain = false; this._overviewTimer = setTimeout(() => this._refreshOverview(), 300); }
+    }
+  }
+
+  _renderOverview() {
+    this._overview.replaceChildren(el("h2", "At a glance"));
+    const refresh=el("button","Refresh overview");refresh.addEventListener("click",()=>this._reload());this._overview.append(refresh);
+    this._overviewStatus = el("div");
+    this._overview.append(this._overviewStatus);
+    this._renderOverviewStatus();
+    const state = this._data.overview || {};
+    this._controlDraft = { mode: state.override_mode || "auto", holiday: state.forced_holiday_id || "", volume: state.master_volume ?? 1 };
+    this._overview.append(el("h2", "Master controls"), el("p", "These controls affect the real controller. Force off stops managed effects and sound; Auto restores normal gates.", "hint"));
+    this._overview.append(this._field(select("mode", "Override", ["auto", "force_on", "force_off"]), this._controlDraft, value => { this._controlDraft.mode = value; }));
+    this._overview.append(this._field(select("holiday", "Holiday to force on", this._data.holidays.filter(h=>h.enabled).map(h=>({value:h.id,label:h.name}))), this._controlDraft, value => { this._controlDraft.holiday = value; }));
+    const apply = el("button", "Apply override");
+    apply.disabled = state.available === false;
+    apply.addEventListener("click", () => this._applyControl("set_override", {mode:this._controlDraft.mode, ...(this._controlDraft.mode === "force_on" ? {holiday_id:this._controlDraft.holiday} : {})}));
+    this._overview.append(apply, this._field(number("volume", "Master volume (0–1)", {min:0,max:1,step:0.05}), this._controlDraft, value => { this._controlDraft.volume = value; }));
+    const volume = el("button", "Apply master volume");
+    volume.disabled = state.available === false;
+    volume.addEventListener("click", () => this._applyControl("set_master_volume", {volume_level:this._controlDraft.volume}));
+    this._overview.append(volume, el("p", "Status updates automatically from HA. Recent activity shows only the latest transition per routine, not a full history.", "hint"));
+  }
+
+  _renderOverviewStatus() {
+    if (!this._overviewStatus) return;
+    const state = this._data.overview || {};
+    const metrics = el("div", undefined, "metrics");
+    const metric = (title, value, detail) => {
+      const card = el("div", undefined, "metric");
+      card.append(el("span", title, "muted"), el("strong", value), el("span", detail || "", "hint"));
+      metrics.append(card);
+    };
+    metric("Current holiday", state.current_holiday?.name || "No active holiday", state.in_window ? "Holiday gate is open" : "Holiday gate is closed");
+    metric("Next calendar event", state.next_event?.name || "No upcoming event", state.next_event ? `${state.next_event.start} · In ${state.next_event.days_until} days` : "Add an enabled holiday");
+    metric("Running / queued routines", String(state.job_count || 0), state.override_mode === "force_off" ? "Controller forced off" : state.available === false ? "Controller unavailable" : `Override: ${state.override_mode || "auto"}`);
+    metric("Master volume", `${Math.round((state.master_volume ?? 1)*100)}%`, "Controller playback, not browser preview volume");
+    const running = el("ul", undefined, "activity");
+    for (const job of state.jobs || []) running.append(el("li", `${job.name} · ${job.status === "pending" ? "Queued" : "Running"}`));
+    if (!running.children.length) running.append(el("li", "No routine jobs running or queued.", "muted"));
+    const activity = el("ul", undefined, "activity");
+    for (const entry of state.activity || []) activity.append(el("li", `${entry.name} · ${entry.status} · ${entry.run_count} runs · ${entry.timestamp}`, "muted"));
+    if (!activity.children.length) activity.append(el("li", "No routine activity yet. Accepted executions will appear here.", "muted"));
+    this._overviewStatus.replaceChildren(metrics, el("p", `${this._data.palettes.length} palettes · ${this._data.audio.length} sounds · ${this._data.routines.length} stored routines`, "muted"), el("h2", "Active routines"), running, el("h2", "Latest routine activity"), activity);
+  }
+
+  async _applyControl(service, data) {
+    if (this._pending || this._loading) return;
+    if (service === "set_master_volume" && (!Number.isFinite(data.volume_level) || data.volume_level < 0 || data.volume_level > 1)) return this._setMessage("Master volume must be between 0 and 1.", true);
+    if (service === "set_override" && (!data.mode || (data.mode === "force_on" && !data.holiday_id))) return this._setMessage("Choose an enabled holiday before forcing on.", true);
+    this._setPending(true);
+    try { await this._call(service, data, false); this._setMessage("Controller updated."); await this._reload(); }
+    catch (error) { this._setMessage(error.message || String(error), true); }
+    finally { this._setPending(false); }
+  }
+
+  /* ---------------------------------------------------- palette studio */
+
+  async _newPalette() {
+    if (!await this._mayDiscard("Create a palette and discard unsaved changes?")) return;
+    this._selected = null;
+    this._draft = {id:"",name:"",colors:["#ff8000","#8000ff"],default:false};
+    this._resetHistory(false);
+    this._renderList();
+    this._renderEditor();
+  }
+
+  _swatches(colors) {
+    const row = el("div", undefined, "swatches");
+    for (const rgb of colors) {
+      const swatch = el("span", undefined, "swatch");
+      swatch.style.backgroundColor = this._rgbCSS(rgb);
+      swatch.title = this._rgbHex(rgb);
+      swatch.setAttribute("aria-label", swatch.title);
+      row.append(swatch);
+    }
+    return row;
+  }
+
+  _rgbCSS(rgb) { return `rgb(${rgb.map(c=>Math.max(0,Math.min(255,Number(c)||0))).join(",")})`; }
+  _rgbHex(rgb) { return "#" + rgb.map(c=>Math.max(0,Math.min(255,Number(c)||0)).toString(16).padStart(2,"0")).join(""); }
+
+  _renderPaletteEditor() {
+    if (!this._draft) return this._editor.append(el("p", "Select a palette, or create a new one.", "empty"));
+    const draft = this._draft;
+    if (typeof draft !== "object" || Array.isArray(draft)) {
+      const area = el("textarea");
+      this._bindJSON(area, "definition", draft, value=>{ if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a palette object"); });
+      this._editor.append(area, area._jsonError);
+    } else {
+      this._editor.append(this._field(text("name", "Name", {required:true}), draft, value=>{draft.name=value;}), this._field(text("id", "ID", {disabled:Boolean(this._selected),hint:"Case-sensitive, stable palette reference."}), draft, value=>{draft.id=value;}), this._field(boolean("default", "Use as default when no holiday/explicit palette is selected"), draft, value=>{draft.default=value;}));
+      this._editor.append(el("h2", "Color stops"));
+      const colors = Array.isArray(draft.colors) ? draft.colors : [];
+      this._colorInputs = [];
+      colors.forEach((color,index)=>{
+        const row = el("div",undefined,"color-row");
+        const picker = el("input");
+        picker.type = "color";
+        picker.value = "#000000";
+        picker.setAttribute("aria-label", `Pick color ${index+1}`);
+        picker.addEventListener("change",()=>{draft.colors[index]=picker.value;this._renderEditor();});
+        this._colorInputs.push(picker);
+        const value = Array.isArray(color) ? this._rgbHex(color) : color;
+        row.append(picker,this._field(text("color",`Color ${index+1}`,{required:true,hint:"Integration color name or #hex"}),{color:value},value=>{draft.colors[index]=value;}));
+        for (const [label,delta] of [["↑",-1],["↓",1]]) {
+          const button=el("button",label);button.disabled=index+delta<0||index+delta>=colors.length;
+          button.setAttribute("aria-label",`Move color ${index+1} ${delta<0?"up":"down"}`);
+          button.addEventListener("click",()=>{[colors[index],colors[index+delta]]=[colors[index+delta],colors[index]];this._renderEditor();});row.append(button);
+        }
+        const remove=el("button","Remove");remove.addEventListener("click",()=>{colors.splice(index,1);this._renderEditor();});row.append(remove);
+        this._editor.append(row);
+      });
+      const add=el("button","＋ Add color");add.disabled=colors.length>=64;add.addEventListener("click",()=>{draft.colors=[...colors,"#ffffff"];this._renderEditor();});this._editor.append(add);
+    }
+    this._palettePreview = el("section",undefined,"preview");
+    this._palettePreview.setAttribute("aria-label","Palette preview");
+    this._gradient = el("div",undefined,"gradient");
+    this._paletteSwatches = el("div");
+    this._palettePreviewStatus=el("p","Checking palette…","muted");
+    this._palettePreview.append(this._gradient,this._paletteSwatches,this._palettePreviewStatus);
+    this._editor.append(this._palettePreview,el("h2","Browser-only fade simulator"),el("p","No lights or speakers are controlled. This uses the real frame planner; physical bulbs can look different. Pulse/strobe modes are intentionally excluded.","hint"));
+    for (const field of [select("mode","Simulation mode",["fade_in","fade_out","cycle"]),select("curve","Simulation curve",["linear","ease_in","ease_out","ease_in_out","accelerate","decelerate"]),number("duration","Simulation duration (seconds)",{min:0.1,max:30,step:0.1}),number("cycles","Simulation cycles",{min:1,max:10,step:1})]) this._editor.append(this._field(field,this._simulationOptions,value=>{this._simulationOptions[field.key]=value;this._schedulePalettePreview();}));
+    const stage=el("div",undefined,"simulation");
+    this._simulationLight=el("div",undefined,"simulation-light");
+    this._simulationCaption=el("p","Load a valid palette to simulate.","simulation-caption");
+    stage.append(this._simulationLight,this._simulationCaption);
+    this._scrubber=el("input");this._scrubber.type="range";this._scrubber.min="0";this._scrubber.max="100";this._scrubber.step="0.1";this._scrubber.value="0";this._scrubber.setAttribute("aria-label","Simulation progress");
+    this._scrubber.addEventListener("input",()=>{this._stopSimulation();this._drawSimulation(Number(this._scrubber.value)/100);});
+    const play=el("button","Play simulation");play.addEventListener("click",()=>this._playSimulation());
+    const pause=el("button","Pause");pause.addEventListener("click",()=>this._stopSimulation());
+    this._editor.append(stage,this._scrubber,play,pause);
+    this._libraryToolbar("palette");
+    this._schedulePalettePreview();
+  }
+
+  _schedulePalettePreview() {
+    clearTimeout(this._previewTimer);this._stopSimulation();this._paletteResult=null;
+    if(this._paletteSwatches)this._paletteSwatches.replaceChildren();
+    if(this._gradient)this._gradient.style.background="none";
+    if(this._simulationLight)this._simulationLight.style.filter="brightness(0)";
+    if(this._simulationCaption)this._simulationCaption.textContent="Waiting for a valid preview…";
+    const generation=++this._previewGeneration;
+    if (this._palettePreviewStatus) this._palettePreviewStatus.textContent="Checking palette…";
+    this._previewTimer=setTimeout(()=>this._loadPalettePreview(generation),350);
+  }
+
+  async _loadPalettePreview(generation=this._previewGeneration) {
+    if (this._view!=="palettes" || !this._draft) return;
+    try {
+      const palette=this._payload();
+      if (!palette.id) {this._palettePreviewStatus.textContent="Enter a name to preview your palette.";return;}
+      const result=await this._call("preview_palette",{palette,simulation:this._simulationOptions});
+      if (generation!==this._previewGeneration || this._view!=="palettes") return;
+      this._clearServiceErrors();this._paletteResult=result;
+      this._paletteSwatches.replaceChildren(this._swatches(result.rgb_colors));
+      const colors=result.rgb_colors.map(rgb=>this._rgbCSS(rgb));
+      this._gradient.style.background=colors.length===1?colors[0]:`linear-gradient(to right,${colors.join(",")})`;
+      result.rgb_colors.forEach((rgb,index)=>{if(this._colorInputs?.[index])this._colorInputs[index].value=this._rgbHex(rgb);});
+      this._palettePreviewStatus.textContent=`${colors.length} color stops · ${result.duration}s simulation · Nothing has been activated.`;
+      this._drawSimulation(0);
+    } catch (error) {
+      if (generation!==this._previewGeneration || this._view!=="palettes") return;
+      this._palettePreviewStatus.textContent=error.message||String(error);this._serviceError(error.message||String(error));
+    }
+  }
+
+  _drawSimulation(progress) {
+    if (!this._paletteResult?.frames?.length) return;
+    const time=Math.max(0,Math.min(1,progress))*this._paletteResult.duration;
+    const frame=[...this._paletteResult.frames].reverse().find(frame=>frame.time<=time)||this._paletteResult.frames[0];
+    this._simulationLight.style.backgroundColor=this._rgbCSS(frame.rgb_color);
+    this._simulationLight.style.filter=`brightness(${frame.brightness/255})`;
+    this._simulationCaption.textContent=`${time.toFixed(1)}s · Brightness ${Math.round(frame.brightness/255*100)}% · ${this._rgbHex(frame.rgb_color)}`;
+    this._scrubber.value=String(progress*100);
+  }
+
+  _stopSimulation() {
+    if (this._animationFrame !== undefined) window.cancelAnimationFrame?.(this._animationFrame);
+    this._animationFrame = undefined;
+  }
+
+  _playSimulation() {
+    this._stopSimulation();
+    if (!this._paletteResult) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this._setMessage("Reduced motion is enabled. Use the progress slider for a static preview.");
+      return;
+    }
+    const start = performance.now();
+    const duration = this._paletteResult.duration * 1000;
+    const tick = now => {
+      const progress = Math.min(1, (now - start) / duration);
+      this._drawSimulation(progress);
+      if (progress < 1) this._animationFrame = window.requestAnimationFrame(tick);
+      else this._animationFrame = undefined;
+    };
+    this._animationFrame = window.requestAnimationFrame(tick);
+  }
+
+  _libraryToolbar(kind) {
+    const toolbar=el("div",undefined,"toolbar");
+    const save=el("button",`Save ${kind}`,"primary");save.addEventListener("click",()=>this._save());
+    const revert=el("button","Revert");revert.addEventListener("click",()=>this._revert());
+    const remove=el("button",`Delete ${kind}`,"danger");remove.disabled=!this._selected;remove.addEventListener("click",()=>this._delete());
+    toolbar.append(save,revert,remove);this._editor.append(toolbar);
+  }
+
+  /* ------------------------------------------------------- audio library */
+
+  _renderAudioList() {
+    this._stopAudio();
+    const query=this._audioSearch.toLowerCase().trim();
+    const assets=this._data.audio.filter(asset=>[asset.name,asset.id,...(asset.tags||[])].some(value=>String(value).toLowerCase().includes(query)));
+    for(const asset of assets){
+      const card=el("div",undefined,"audio-card");
+      const edit=el("button",asset.name);edit.addEventListener("click",()=>this._selectRoutine(asset.id));
+      const audio=el("audio");audio.controls=true;audio.preload="none";audio.setAttribute("aria-label",`Browser preview: ${asset.name}`);audio.volume=this._browserVolume;
+      audio.addEventListener("volumechange",()=>{this._browserVolume=audio.volume;});
+      audio.addEventListener("error",()=>{if(this._audioNode===audio)this._setMessage("This browser could not decode the audio preview.",true);});
+      const preview=el("button","Listen in browser");preview.addEventListener("click",()=>this._previewAudio(asset,audio));
+      card.append(edit,el("p",`${Number(asset.duration_s||0).toFixed(1)}s · ${asset.content_type||"Audio"} · ${(Number(asset.size_bytes||0)/1024).toFixed(1)} KB`,"muted"),el("p",(asset.tags||[]).join(" · "),"hint"),audio,preview);
+      this._list.append(card);
+    }
+    if(!assets.length)this._list.append(el("p",query?"No matching audio.":"No sounds yet. Upload a validated audio file to get started.","empty"));
+    this._list.append(el("p",`Browser previews do not use HA media players. Preview volume starts at 25%; asset default volume is separate. Upload limit: ${(this._data.audio_max_bytes/1024/1024).toFixed(0)} MB per file.`,"hint"));
+  }
+
+  _renderAudioEditor() {
+    if(!this._draft)return this._editor.append(el("p","Choose a sound to edit its name, tags and default volume. Use Listen in browser for a local preview; it never calls a media player.","empty"));
+    const draft=this._draft;
+    this._editor.append(el("h2","Sound metadata"),el("p",`Stable asset ID: ${draft.id}`,"muted"));
+    for(const field of [text("name","Name",{required:true}),list("tags","Tags",{hint:"Comma-separated searchable tags"}),number("default_volume","Default playback volume (0–1)",{required:true,min:0,max:1,step:0.05})])this._editor.append(this._field(field,draft,value=>{draft[field.key]=value;}));
+    this._editor.append(el("p","Renaming keeps the asset ID and routine references. Default volume affects future routine playback, not the local browser preview.","hint"));
+    this._libraryToolbar("audio");
+  }
+
+  _stopAudio() {
+    this._audioGeneration++;
+    this._audioAbort?.abort();
+    this._audioAbort = null;
+    if (this._audioNode) {
+      this._audioNode.pause();
+      this._audioNode.removeAttribute("src");
+      this._audioNode.load();
+      this._audioNode = null;
+    }
+    if (this._audioURL) {
+      URL.revokeObjectURL(this._audioURL);
+      this._audioURL = null;
+    }
+  }
+
+  async _previewAudio(asset, node) {
+    this._stopAudio();
+    const generation = this._audioGeneration;
+    this._audioNode = node;
+    this._audioAbort = new AbortController();
+    try {
+      const response = await this._hass.fetchWithAuth(
+        `/api/${DOMAIN}/audio/${encodeURIComponent(asset.id)}`,
+        { signal: this._audioAbort.signal },
+      );
+      if (!response.ok) throw new Error("Preview unavailable");
+      const blob = await response.blob();
+      if (generation !== this._audioGeneration || this._view !== "audio") return;
+      this._audioURL = URL.createObjectURL(blob);
+      node.src = this._audioURL;
+      node.volume = this._browserVolume;
+      await node.play();
+    } catch (error) {
+      if (generation !== this._audioGeneration) return;
+      if (error.name === "NotAllowedError" && this._audioURL) {
+        this._setMessage("Audio loaded. Press Play in the native audio controls to allow playback.");
+      } else {
+        this._stopAudio();
+        this._setMessage("Could not play audio in this browser. Check that the file still exists and the format is supported.", true);
+      }
+    }
+  }
+
+  async _uploadAudio(files) {
+    if (this._view !== "audio" || !files.length || !await this._mayDiscard("Upload audio and discard unsaved metadata edits?")) return;
+    if (this._pending || this._loading || this._view !== "audio") return;
+    if (files.length > 10) return this._setMessage("Upload at most 10 files at a time.", true);
+    this._draft = null;
+    this._selected = null;
+    this._resetHistory(true);
+    this._stopAudio();
+    this._setPending(true);
+    const failures = [];
+    let uploaded = 0;
+    try {
+      for (const [index, file] of files.entries()) {
+        this._setMessage(`Uploading ${index + 1}/${files.length}: ${file.name}`);
+        try {
+          if (!/\.(mp3|wav|ogg|flac|m4a)$/i.test(file.name) || file.size === 0 || file.size > this._data.audio_max_bytes) {
+            throw new Error("Unsupported, empty or oversized file");
+          }
+          const form = new FormData();
+          form.append("file", file);
+          const response = await this._hass.fetchWithAuth("/api/file_upload", { method: "POST", body: form });
+          if (!response.ok) throw new Error("Upload failed");
+          const { file_id } = await response.json();
+          await this._call("upload_audio", { file_id });
+          uploaded++;
+        } catch (error) {
+          failures.push(file.name);
+        }
+      }
+      await this._reload();
+      this._setMessage(`${uploaded} file(s) uploaded or deduplicated.${failures.length ? ` Failed: ${failures.join(", ")}. Check format/content and size limit.` : ""}`, Boolean(failures.length));
+    } finally {
+      this._fileInput.value = "";
+      this._setPending(false);
+    }
   }
 
   /* ------------------------------------------------------- field widgets */
@@ -1009,7 +1418,7 @@ class HolidayPanel extends HTMLElement {
     const rules = [
       [/date|month|day out of range|nth/i, ["month", "day", "from_month", "from_day", "to_month", "to_day", "nth", "offset_days"]],
       [/weekday/i, ["weekdays"]], [/window|hours|sunrise|sunset|dawn|dusk/i, ["hours"]],
-      [/palette|color/i, ["palette", "colors"]], [/scene/i, ["scene"]],
+      [/palette|color/i, ["palette", "colors", "color"]], [/scene/i, ["scene"]],
       [/cooldown/i, ["cooldown"]], [/name|identifier|\bid\b/i, ["name", "id"]],
     ];
     const keys = rules.find(([pattern]) => pattern.test(message))?.[1] || [];
@@ -1130,7 +1539,7 @@ class HolidayPanel extends HTMLElement {
       this._renderEditor();
     } else {
       this._draft = null;
-      this._view === "holidays" ? this._newHoliday() : this._newRoutine();
+      this._view === "palettes" ? this._newPalette() : this._view === "holidays" ? this._newHoliday() : this._newRoutine();
     }
   }
 
@@ -1233,6 +1642,7 @@ class HolidayPanel extends HTMLElement {
     let draft = this._view === "holidays" && this._holidayRawArea && this._rawModes.has("holiday")
       ? JSON.parse(this._holidayRawArea.value) : this._clone(this._draft);
     for (const [path, source] of Object.entries(this._buffers)) {
+      if (path === "definition") { draft = JSON.parse(source); continue; }
       if (path === "holiday") { if (!this._holidayRawArea) draft = JSON.parse(source); continue; }
       const parts = path.split(".");
       const key = parts.pop();
@@ -1251,10 +1661,10 @@ class HolidayPanel extends HTMLElement {
   }
 
   async _save() {
-    if (!this._hass || this._pending || this._loading) return null;
+    if (!this._hass || this._pending || this._loading || this._view === "overview") return null;
     try {
       const payload = this._payload();
-      const kind = this._view === "holidays" ? "holiday" : "routine";
+      const kind = this._view === "audio" ? "audio" : this._view === "palettes" ? "palette" : this._view === "holidays" ? "holiday" : "routine";
       if (!payload.id) throw new Error(`Give the ${kind} a name or an ID.`);
       if (this._selected && payload.id !== this._selected) throw new Error(`Keep the existing ${kind} ID to preserve references and statistics.`);
       const invalid = this._fields.filter(record => {
@@ -1269,10 +1679,11 @@ class HolidayPanel extends HTMLElement {
         throw new Error("Please correct the highlighted fields before saving.");
       }
       this._setPending(true);
-      const result = await this._call(`save_${kind}`, { [kind]: payload });
-      const savedId = result?.[kind]?.id || payload.id;
+      const result = kind === "audio" ? await this._call("update_audio", {asset_id:payload.id,name:payload.name,tags:payload.tags||[],default_volume:payload.default_volume}) : await this._call(`save_${kind}`, { [kind]: payload });
+      const saved = kind === "audio" ? result?.asset : result?.[kind];
+      const savedId = saved?.id || payload.id;
       this._selected = savedId;
-      this._draft = kind === "holiday" ? this._holidayDefinition(result?.[kind] || payload) : this._clone(result?.[kind] || payload);
+      this._draft = kind === "holiday" ? this._holidayDefinition(saved || payload) : this._clone(saved || payload);
       this._resetHistory(true);
       this._setMessage(`Saved “${payload.name || savedId}”.`);
       await this._reload();
@@ -1290,7 +1701,7 @@ class HolidayPanel extends HTMLElement {
     this._pending = pending;
     const busy = pending || this._loading;
     this._editor?.setAttribute("aria-busy", String(busy));
-    for (const control of this.shadowRoot.querySelectorAll?.("ha-button, ha-selector, textarea") || []) {
+    for (const control of this.shadowRoot.querySelectorAll?.("ha-button, ha-selector, textarea, input") || []) {
       if (busy) { if (control._wasDisabled === undefined) control._wasDisabled = control.disabled; control.disabled = true; }
       else if (control._wasDisabled !== undefined) { control.disabled = control._wasDisabled; delete control._wasDisabled; }
     }
@@ -1313,16 +1724,17 @@ class HolidayPanel extends HTMLElement {
 
   async _delete() {
     if (!this._selected || this._pending) return;
-    const kind = this._view === "holidays" ? "holiday" : "routine";
-    const warning = kind === "holiday" ? " Routines are not deleted; conditions referencing this holiday will no longer match." : "";
+    const kind = this._view === "audio" ? "audio" : this._view === "palettes" ? "palette" : this._view === "holidays" ? "holiday" : "routine";
+    const warning = kind === "holiday" ? " Routines are not deleted; conditions referencing this holiday will no longer match." : kind === "palette" || kind === "audio" ? " Existing holiday/routine references are not rewritten. Future effects using this ID may fail until you update them." : "";
     if (!await this._confirm(`Delete ${kind}?`, `Delete ${kind} “${this._selected}”?${warning}`, true)) return;
     this._setPending(true);
     try {
-      await this._call(`delete_${kind}`, { [`${kind}_id`]: this._selected });
+      this._stopAudio();
+      await this._call(`delete_${kind}`, { [kind === "audio" ? "asset_id" : `${kind}_id`]: this._selected });
       this._selected = null;
       this._draft = null;
       this._resetHistory(true);
-      this._setMessage(`${kind === "holiday" ? "Holiday" : "Routine"} deleted.`);
+      this._setMessage(`${kind[0].toUpperCase()+kind.slice(1)} deleted.`);
       await this._reload();
     } catch (error) {
       this._setMessage(error?.message || String(error), true);

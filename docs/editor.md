@@ -1,8 +1,10 @@
 # Sidebar editor
 
 Open **Holiday Controller** in the Home Assistant sidebar as an administrator.
-The **Routines** and **Holidays** tabs edit the same persistent definitions used by
+**Overview** is the landing dashboard. **Routines**, **Holidays**, **Palettes** and
+**Audio** edit the same persistent definitions/catalogs used by
 the integration's service API. No separate server or frontend installation is needed.
+See [Overview and studio](studio.md) for the palette simulator and audio browser.
 
 ## Home Assistant controls
 

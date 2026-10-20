@@ -244,7 +244,7 @@
     },
     "list_routines": {
       "name": "List routines",
-      "description": "Returns routine definitions, run statistics and cooldown remaining snapshots plus holidays, palettes and audio for the visual editor. Administrator only.",
+      "description": "Returns routine definitions, run/cooldown statistics, overview status and holiday/palette/audio metadata for the visual editor. Administrator only.",
       "fields": {}
     },
     "save_routine": {
@@ -273,6 +273,10 @@
         "holiday": {"name": "Holiday", "description": "Full holiday definition (id, name, enabled, date, active_hours, weekdays, palette, scene)."}
       }
     },
+    "list_palettes": {"name": "List palettes", "description": "List palette definitions and normalized RGB swatches. Administrator only.", "fields": {}},
+    "save_palette": {"name": "Save palette", "description": "Create or replace a palette by its case-sensitive ID. Selecting default clears other defaults. Administrator only.", "fields": {"palette": {"name": "Palette", "description": "Full palette definition: id, name, colors (1–64), default."}}},
+    "delete_palette": {"name": "Delete palette", "description": "Delete a palette without rewriting routine or holiday references. Administrator only.", "fields": {"palette_id": {"name": "Palette ID", "description": "Case-sensitive ID to remove."}}},
+    "preview_palette": {"name": "Preview palette", "description": "Validate colors and plan a bounded browser-only fade simulation. Never starts a light job. Administrator only.", "fields": {"palette": {"name": "Palette", "description": "Unsaved palette definition."}, "simulation": {"name": "Simulation", "description": "Optional mode (fade_in, fade_out, cycle), duration (0.1–30 seconds), curve and cycles (1–10)."}}},
     "preview_holiday": {
       "name": "Preview holiday",
       "description": "Validate a holiday draft and preview its dates in HA's timezone without saving or activating anything. Administrator only.",

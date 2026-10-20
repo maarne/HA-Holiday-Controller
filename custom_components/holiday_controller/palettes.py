@@ -2,11 +2,49 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any
 
 from .actions.lights import parse_color
 from .actions.sequence import SequenceStep
 from .models import Palette
+
+
+def canonical_palette(raw: Any) -> dict[str, Any]:
+    """Strict bounded editor writes, preserving unknown palette metadata."""
+    if not isinstance(raw, Mapping):
+        raise ValueError("Palette must be an object")
+    palette_id = raw.get("id")
+    if (
+        not isinstance(palette_id, str)
+        or not palette_id.strip()
+        or len(palette_id) > 100
+    ):
+        raise ValueError("Palette ID must contain 1–100 characters")
+    name = raw.get("name", palette_id)
+    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+        raise ValueError("Palette name must contain 1–200 characters")
+    colors = raw.get("colors")
+    if not isinstance(colors, list) or not 1 <= len(colors) <= 64:
+        raise ValueError("Use 1–64 colors")
+    for color in colors:
+        if isinstance(color, (list, tuple)) and (
+            len(color) != 3
+            or any(isinstance(c, bool) or not isinstance(c, int) for c in color)
+        ):
+            raise ValueError("RGB channels must be whole numbers between 0 and 255")
+        parse_color(color)
+    default = raw.get("default", False)
+    if not isinstance(default, bool):
+        raise ValueError("Default must be a boolean")
+    return {
+        **deepcopy(dict(raw)),
+        "id": palette_id.strip(),
+        "name": name.strip(),
+        "colors": deepcopy(colors),
+        "default": default,
+    }
 
 
 def palettes_from_list(raw: Any) -> tuple[list[Palette], list[str]]:
