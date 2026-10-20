@@ -1,6 +1,6 @@
 # PLAN — Home Assistant Holiday Automation Controller
 
-Status: implementation complete; code-review fixes pending (2026-10-20)
+Status: implementation and P1/P2 review fixes verified (2026-10-20)
 Architecture decision: **pure Home Assistant custom component** — no separate server.
 All triggers, actions, fades, audio, and UI live inside HA.
 
@@ -20,7 +20,18 @@ permission/context preflight, bounded shared action validation, final-child canc
 outcomes and invalid-import isolation. Verification passed: **549 Python tests /97.23%
 coverage**, **92 frontend tests**, lint/hassfest/local HACS. Permanent regressions cover
 denied users/full affected target sets, caller context, preflight budgets, cancellation
-and setup/reload with bad imports. Changes remain uncommitted; P2 is a separate backlog.
+and setup/reload with bad imports. P1 was committed/pushed as `e965ff1`.
+
+The user subsequently authorized all eight P2 items R5–R12. Complete: all-player
+playback/timeout outcomes, preserved trigger timers, shared adjacent-year date expansion
+with missing fifth weekdays skipped, case-stable IDs, normalized standalone targets,
+exact logical fade timing/transitions, lossless zero/alias/RGB editor values, and atomic
+definition/control/audio stores. Verification: **569 Python tests /97.25%**, **95 frontend
+tests**, lint/hassfest/local HACS. Live real-DOM HA selectors showed correct zero/alias/
+RGB values without dirtying drafts or sending mutations; injected failed atomic commits
+retained original JSON. Commits/pushes are now user-authorized with detailed messages.
+No release version/tag change or hardware-completion certification is implied. Additional
+hardening notes in the review document remain separate from these twelve resolved items.
 
 ### Decisions log (locked before Phase 0)
 

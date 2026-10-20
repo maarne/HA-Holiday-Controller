@@ -3,16 +3,24 @@
 **Reviewed:** 2026-10-20, commit `ced19ad` (clean working tree at review start).
 **Scope:** Home Assistant integration, action engines, calendar/windows, persistence,
 permissions, audio serving/imports, triggers, sidebar/card, tests and release gates.
-**Implementation status:** user-authorized R1–R4 fixes implemented after this review;
-the verification results below describe the original review baseline. P2 work remains
-pending. See `tests/test_p1_fixes.py` for permanent desired-behavior regressions.
+**Implementation status:** all twelve user-authorized R1–R12 work items are implemented.
+The findings/reproductions below preserve the original review history, not current bugs.
+See `tests/test_p1_fixes.py`, `tests/test_p2_*.py` and frontend regressions.
 
 **Post-fix verification:** 549 Python tests passed (97.23% coverage), 92 frontend
 tests passed, lint/hassfest/local HACS passed. No live device actions or automatic
 rewrite of stored definitions were performed. Reload HA/the integration to activate
 the Python changes in an already-running instance.
 
-## Verdict
+**P2 verification:** 569 Python tests passed (97.25% coverage), 95 frontend tests passed,
+lint/hassfest/local HACS passed. Real HA controls rendered zero delays, target/sound/
+await aliases and RGB JSON without dirtying untouched drafts; that isolated browser
+fixture intercepted all mutations and was removed. Atomic failure tests inject a failed
+file commit in isolated test storage, never the live HA configuration. The rare missing
+fifth weekday is skipped; no occurrence is fabricated on another day. Explicit calendar/
+preview query horizons still apply. Additional hardening notes remain open separately.
+
+## Historical review verdict (before fixes)
 
 Normal-path functionality is well covered, but **full correctness is not verified**.
 The existing tests pass while missing the failures below. Fix the P1 issues before
@@ -313,4 +321,5 @@ validation. No unrelated features, dependency overhaul or automatic migration/de
   `0.1.0` throughout unreleased development requires manual asset-cache refreshes;
   no version/tag/push is made as part of this review.
 
-The user owns all commits, release versions, tags and pushes.
+The user has authorized local commits and GitLab pushes with detailed messages.
+Release versions, tags and force pushes still require explicit approval.

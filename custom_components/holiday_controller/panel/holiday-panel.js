@@ -1066,12 +1066,21 @@ class HolidayPanel extends HTMLElement {
 
     const spec = section === "trigger" ? TRIGGER_SPECS[type] : ACTION_SPECS[type];
     let params = section === "trigger" ? item : item[type];
-    if (section === "actions" && !params) params = {};
+    if (section === "actions" && params == null) params = {};
     if (section === "actions" && (typeof params !== "object" || Array.isArray(params))) {
       params = { value: params };
     }
+    if (section === "actions") {
+      // Presentation normalization must not dirty or rewrite an untouched draft.
+      params = { ...params };
+      for (const [key, aliases] of [["entity_id", ["targets", "players"]], ["asset", ["sound"]], ["await", ["await_playback"]]]) {
+        if (params[key] == null) for (const alias of aliases) if (params[alias] != null) { params[key] = params[alias]; break; }
+        for (const alias of aliases) delete params[alias];
+      }
+    }
     for (const field of spec.fields) {
-      body.append(this._field({ ...field, bufferKey: `${section}.${index}.${field.key}` }, params, (value) => {
+      const effective = field.key === "colors" && Array.isArray(params.colors) && params.colors.some(color => typeof color !== "string") ? { ...field, kind: "json", label: "Colors (JSON)", hint: "Color names, hex strings or RGB triplets as a JSON list" } : field;
+      body.append(this._field({ ...effective, bufferKey: section === "actions" ? `${section}.${index}.${type}.${field.key}` : `${section}.${index}.${field.key}` }, params, (value) => {
         if (isEmpty(value)) delete params[field.key];
         else params[field.key] = value;
         this._draft[section][index] = section === "trigger" ? params : { [type]: params };
@@ -1120,8 +1129,9 @@ class HolidayPanel extends HTMLElement {
     if (kind === "delay") return `Wait ${seconds(params.value ?? 0)}`;
     if (kind === "fade") return `${names || "Choose lights"} · ${params.mode || "fade_in"} · ${seconds(params.duration ?? 3)}${params.hold ? ` + ${seconds(params.hold)} hold` : ""}`;
     if (kind === "play_sound") {
-      const asset = this._data.audio.find(asset => asset.id === params.asset);
-      return `${names || "Configured default players"} · ${asset?.name || (String(params.asset || "").includes("://") ? "External media" : "Choose sound")} · ${params.await ? "Wait for playback (duration unknown)" : "Start playback, not awaited"}`;
+      const id = params.asset ?? params.sound;
+      const asset = this._data.audio.find(asset => asset.id === id);
+      return `${names || "Configured default players"} · ${asset?.name || (String(id || "").includes("://") ? "External media" : "Choose sound")} · ${(params.await ?? params.await_playback) ? "Wait for playback (duration unknown)" : "Start playback, not awaited"}`;
     }
     if (kind === "turn_on" || kind === "turn_off") return `${names || "Choose lights"} · Device call${params.transition ? ` · ${seconds(params.transition)} device transition (not an explicit wait)` : ""}`;
     if (kind === "stop_sound") return `${names || "Choose players"} · Stop playback`;

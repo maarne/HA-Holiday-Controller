@@ -76,6 +76,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- P2 review findings R5–R12: awaited audio now requires all selected players and fails
+  explicitly on start/completion timeout; unchanged trigger subscriptions retain pending
+  `for:` timers; calendar/runtime share adjacent-year occurrence expansion and skip
+  nonexistent fifth weekdays; imported IDs deduplicate case-insensitively and updates
+  preserve stored spelling. Standalone target aliases are normalized before admission.
+- Non-pulse fades no longer wait an extra interval after their endpoint, and both on/off
+  commands receive requested transitions. Definition/control/audio stores use atomic
+  replacement. Guided actions preserve zero delays, aliases and RGB-triplet JSON values
+  without dirtying or rewriting untouched drafts.
 - P1 review findings: enforce entity-control permissions before public action/control
   effects and retain caller context in nested device calls; validate every action before
   admission with finite bounds and sequence/frame budgets; preserve cancellation outcomes

@@ -60,9 +60,8 @@ def test_nth_weekday_rule() -> None:
 
 def test_nth_weekday_skips_when_overflowing() -> None:
     """A nonexistent fifth is absent, never a fabricated fourth/other weekday."""
-    # 5th Saturday of Nov 2026: Saturdays are 1, 8, 15, 22, 29 → fine,
-    # so use a month where the 5th overflows: Feb 2026 Saturdays are
-    # 7, 14, 21, 28 → the 5th overflows to Feb 28.
+    # February 2026 has four Saturdays (7, 14, 21, 28), not five. Skipping
+    # the nonexistent fifth must not silently select the fourth instead.
     rule = DateRule(type="nth_weekday", month=2, nth=5, weekday=5)
     assert evaluate_date_rule(rule, 2026) is None
 

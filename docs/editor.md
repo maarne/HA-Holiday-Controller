@@ -10,6 +10,13 @@ and safe guided starters. See [Timeline and templates](timeline.md).
 For keyboard shortcuts, focus behavior, narrow layouts and motion preferences, see
 [Responsive layout and accessibility](accessibility.md).
 
+Guided action fields preserve valid zero delays and display supported target/sound/
+await aliases without rewriting untouched definitions or marking them dirty. Editing
+an aliased action normalizes its supported keys while preserving unknown metadata.
+Fade actions with RGB triplets use a **Colors (JSON)** field rather than flattening
+the triplets into comma-separated strings; current JSON buffers participate in Save,
+duplicate and undo/redo as usual.
+
 ## Home Assistant controls
 
 Entity fields use HA's searchable entity selector, showing friendly names and

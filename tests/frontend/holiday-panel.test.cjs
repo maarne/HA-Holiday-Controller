@@ -1167,3 +1167,34 @@ test("panel styles retain container reflow, readable targets and motion/forced-c
   assert.match(css,/minmax\(0, 1fr\)/);assert.match(css,/min-height:44px/);assert.match(css,/min-width:44px/);
   assert.match(css,/prefers-reduced-motion:reduce/);assert.match(css,/forced-colors:active/);
 });
+
+test("guided zero delays remain visible and can be saved without editing the action", async () => {
+  const {panel,calls}=await setup();await panel._selectRoutine("motion");
+  panel._draft.actions=[{delay:0}];panel._renderEditor();panel._resetHistory(true);
+  assert.equal(fieldInput(panel,"Seconds").value,0);assert.equal(panel._dirty(),false);
+  await panel._save();assert.deepEqual(plain(calls.find(([name])=>name==="save_routine")[1].routine.actions),[{delay:0}]);
+});
+
+test("action aliases display effective values without dirtying or rewriting untouched JSON", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  const actions=[{turn_on:{targets:["light.porch"],extra:{preserve:true}}},{play_sound:{players:["media_player.speaker"],sound:"boo",await_playback:true}}];
+  panel._draft.actions=panel._clone(actions);panel._resetHistory(true);panel._renderEditor();
+  assert.deepEqual(plain(fieldInput(panel,"Lights").value),["light.porch"]);
+  assert.deepEqual(plain(fieldInput(panel,"Players").value),["media_player.speaker"]);
+  assert.equal(fieldInput(panel,"Audio asset").value,"boo");assert.equal(fieldInput(panel,"Wait for playback").value,true);
+  assert.equal(panel._dirty(),false);assert.deepEqual(plain(panel._payload().actions),actions);
+  change(fieldInput(panel,"Lights"),["light.other"]);
+  assert.equal(panel._draft.actions[0].turn_on.entity_id,"light.other");assert.equal(panel._draft.actions[0].turn_on.targets,undefined);
+  assert.equal(panel._draft.actions[0].turn_on.extra.preserve,true);
+  panel._historyStep(-1);assert.deepEqual(plain(panel._draft.actions),actions);
+});
+
+test("RGB action stops use lossless JSON buffers through field edits and duplication", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._draft.actions=[{fade:{entity_id:"light.porch",colors:[[255,0,0],[0,0,255]],duration:1}}];panel._resetHistory(true);panel._renderEditor();
+  const area=fieldInput(panel,"Colors (JSON)");assert.equal(area.tagName,"textarea");
+  assert.deepEqual(JSON.parse(area.value),[[255,0,0],[0,0,255]]);
+  area.value='[[1,2,3],"red"]';area.listeners.input();
+  assert.deepEqual(plain(panel._payload().actions[0].fade.colors),[[1,2,3],"red"]);
+  panel._duplicateStep(0);assert.deepEqual(plain(panel._draft.actions[1].fade.colors),[[1,2,3],"red"]);
+});
