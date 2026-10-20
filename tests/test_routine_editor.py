@@ -97,6 +97,7 @@ def test_canonical_routine_normalizes_aliases() -> None:
         "condition": [{"holiday": "Halloween"}],
         "actions": [{"turn_on": {"entity_id": "light.porch"}}],
         "policy": "interrupt",
+        "cooldown": 0.0,
     }
 
 
@@ -106,6 +107,7 @@ def test_canonical_routine_defaults_to_empty_lists() -> None:
     assert canonical["condition"] == []
     assert canonical["actions"] == []
     assert canonical["policy"] == "interrupt"
+    assert canonical["cooldown"] == 0.0
 
 
 def test_canonical_routine_rejects_invalid_input() -> None:

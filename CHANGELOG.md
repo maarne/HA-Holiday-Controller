@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Routine cooldown** — configurable seconds (0–86400, default disabled), shared
+  across manual and triggered runs using a monotonic clock. Accepted/queued jobs
+  start the interval; rejected attempts do not extend it. Includes editor controls,
+  validation and `list_routines` remaining-time snapshots. Duration persists; elapsed
+  cooldown resets on reload/restart. Condition bypasses do not bypass cooldown.
 - **Sun-relative holiday windows** — sunrise/sunset/dawn/dusk endpoints, signed
   minute or HH:MM:SS offsets, mixed clock/solar windows, Dark/Dusk presets and
   guided editor controls. Uses HA's location/timezone and reschedules boundaries
@@ -24,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Boundary refresh callbacks are marked HA event-loop callbacks, avoiding worker-
+  thread task creation. Repeated shutdown no longer removes a listener twice.
+- **Save & run now** reports a run request rather than promising execution when
+  conditions, cooldown or overlap policy may skip the job.
 - Precise window-boundary callbacks bypass refresh debouncing; inclusive window
   ends get a follow-up refresh immediately after closing instead of waiting for
   a periodic poll.

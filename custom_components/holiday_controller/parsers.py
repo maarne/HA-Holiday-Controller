@@ -8,6 +8,7 @@ single bad entry is skipped instead of breaking the whole coordinator refresh.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Mapping
 from datetime import date
@@ -15,6 +16,7 @@ from typing import Any
 
 from .actions.sequence import OVERLAP_POLICIES, steps_from_list
 from .condition import WEEKDAY_NAMES, conditions_from_list, weekday_indices
+from .const import MAX_ROUTINE_COOLDOWN
 from .models import ActiveWindow, DateRule, Holiday, Routine
 from .windows import format_endpoint, has_solar, parse_window_bounds
 
@@ -254,6 +256,19 @@ def routine_from_dict(raw: Any) -> Routine:
             f"{', '.join(OVERLAP_POLICIES)}"
         )
 
+    raw_cooldown = raw.get("cooldown", 0)
+    try:
+        if isinstance(raw_cooldown, bool):
+            raise ValueError("not a boolean")
+        cooldown = float(raw_cooldown)
+        if not math.isfinite(cooldown) or not 0 <= cooldown <= MAX_ROUTINE_COOLDOWN:
+            raise ValueError("out of range")
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(
+            f"routine {routine_id!r}: 'cooldown' must be seconds between 0 and "
+            f"{MAX_ROUTINE_COOLDOWN}"
+        ) from err
+
     return Routine(
         id=routine_id,
         name=(
@@ -263,6 +278,7 @@ def routine_from_dict(raw: Any) -> Routine:
         conditions=conditions,
         steps=steps,
         policy=policy,
+        cooldown=cooldown,
     )
 
 
@@ -313,6 +329,7 @@ def canonical_routine(raw: Mapping[str, Any]) -> dict[str, Any]:
         "condition": list(condition),
         "actions": list(actions),
         "policy": routine.policy,
+        "cooldown": routine.cooldown,
     }
 
 

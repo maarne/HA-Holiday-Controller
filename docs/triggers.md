@@ -3,12 +3,13 @@
 A routine can fire **itself** — no automation, no blueprint. Add a `trigger:` list to
 the routine; the integration subscribes each trigger with Home Assistant's own trigger
 engine and runs the routine through the same path as
-`holiday_controller.run_routine`. Conditions, the force-off override and the overlap
-policy all still apply, so a trigger never bypasses the gate.
+`holiday_controller.run_routine`. Conditions, cooldown, the force-off override and the
+overlap policy all still apply, so a trigger never bypasses the gate.
 
 ```yaml
 routines:
   - id: porch_scare
+    cooldown: 60               # seconds between accepted runs; 0 disables
     trigger:
       - platform: state
         entity_id: binary_sensor.porch_motion
@@ -53,6 +54,10 @@ used here. Anything else is logged and skipped without breaking the integration.
   re-subscribes only what actually changed. Unchanged triggers are never torn down and
   rebuilt, so a periodic refresh cannot drop an event.
 - `webhook` requires a `webhook_id`; HA routes incoming requests to the trigger.
+- Cooldown is shared with manual runs of the same routine. A burst of motion events
+  cannot keep restarting an effect or extending its cooldown. Native trigger `for:`
+  still controls how long the state must be stable before firing; it is not replaced
+  by cooldown. See [Cooldown](routines.md#cooldown).
 
 ## Editing
 

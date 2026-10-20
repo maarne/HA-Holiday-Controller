@@ -45,6 +45,9 @@ SERVICE_LIST_HOLIDAYS = "list_holidays"
 SERVICE_SAVE_HOLIDAY = "save_holiday"
 SERVICE_DELETE_HOLIDAY = "delete_holiday"
 
+# Routine admission
+MAX_ROUTINE_COOLDOWN = 86400  # seconds (one day); 0 disables cooldown
+
 # hass.data keys
 DATA_ENGINE = "engine"
 DATA_COORDINATOR = "coordinator"

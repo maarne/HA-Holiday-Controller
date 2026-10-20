@@ -14,6 +14,7 @@ routines:
     trigger: [ ... ]          # optional — see triggers.md (fires the routine itself)
     condition: [ ... ]        # optional — ALL must pass, or the run is skipped
     policy: interrupt         # queue | interrupt | skip (default: interrupt)
+    cooldown: 60              # optional seconds between accepted runs (default: 0)
     actions: [ ... ]          # ordered steps, alias: steps
 ```
 
@@ -92,12 +93,52 @@ Running jobs are also cancelled automatically when the target light is changed b
 something else (external state change), so routines never fight your other automations.
 A per-routine `binary_sensor` reflects the immediate `busy` state.
 
+## Cooldown
+
+Set **Cooldown (seconds)** in **Holiday Controller → Routines**, or add
+`cooldown: 60` to the routine definition. Values are seconds from **0 to 86400**;
+fractions are allowed. Omitted/`0` disables the limit, preserving existing behavior.
+The setting is stored by `save_routine` and can also be seeded by YAML import.
+
+- All invocations of the same routine (triggers, services, card, editor) share one
+  timer, keyed case-insensitively by routine ID. Different routines are independent.
+- The timer starts when a run is **accepted**, not when it finishes. For `queue`,
+  acceptance into the queue starts it. Cooldown limits admission, **not** the spacing
+  between execution of jobs already queued; accepted jobs run normally afterwards.
+- Attempts during cooldown are ignored and logged at debug level. They neither
+  restart the routine nor extend the timer. At expiry, a new attempt is allowed;
+  skipped attempts are not saved for later execution.
+- Failed conditions, pre-admission validation failures and overlap-policy `skip`
+  do not consume cooldown. Once admitted, cancellation, `stop`, force-off and job
+  failures do not reset it.
+- `skip_conditions: true` skips **conditions only**, not cooldown or force-off.
+  **Force on** likewise does not bypass cooldown. `run_routine` remains a void
+  service; a successful response is not a promise that a job started.
+- Edits and coordinator refreshes preserve the last accepted invocation. Changing
+  the duration immediately applies the new value relative to that invocation.
+  Accepted runs are tracked even with cooldown disabled, so enabling it afterwards
+  uses the latest run. Deleting a routine clears its timer.
+- Durations use a monotonic clock (wall-clock/DST changes cannot shorten them).
+  Elapsed cooldown is **runtime-only** and resets on integration reload or HA
+  restart. The configured duration persists. There are no per-routine timer tasks
+  or extra storage files.
+
+Admin `list_routines` returns `cooldown` and `cooldown_remaining` (seconds) for each
+routine. Remaining time is a **snapshot at request time**, not a live countdown;
+request again to refresh it. Direct actions such as `fade`, `play_sound` and ad-hoc
+`run_sequence` are not named routine invocations and do not use this limit.
+
+Native HA trigger `for:` is independent: it requires a state to remain stable before
+the trigger fires. Cooldown prevents repeated accepted invocations after firing;
+use both when needed.
+
 ## Running routines
 
 - **Trigger** — add a `trigger:` list ([triggers.md](triggers.md)); no automation needed.
 - **Service** — `holiday_controller.run_routine` with `routine_id` (and optional
   `skip_conditions: true`).
 - **Dashboard card** — a button per routine.
-- **Editor** — **Save & run now** saves first, then runs (conditions still apply).
+- **Editor** — **Save & run now** saves first, then requests a run (conditions,
+  cooldown and overlap policy still apply).
 
 See also [triggers.md](triggers.md), [fades.md](fades.md), [audio.md](audio.md).

@@ -114,7 +114,7 @@ User-selected order: **1 → 2 → 3 → 9** from the proposed feature list.
 |---|---|---|
 | 1 — Holiday manager | Admin `list_holidays` / `save_holiday` / `delete_holiday`; sidebar Routines/Holidays tabs; full builder + raw JSON; immediate calendar updates | Complete; 378 Python tests / 97.28%, 30 frontend tests; lint/hassfest/HACS green; live create/edit/disable/restart/delete passed |
 | 2 — Sun-relative windows | Sunrise/sunset/dawn/dusk offsets for holiday windows; Dark/Dusk presets; accurate boundary scheduling and tests | Complete; 412 Python tests / 97.44%, 32 frontend tests; lint/hassfest/HACS green; live presets/offsets/mixed endpoints/restart/display/delete passed |
-| 3 — Routine cooldown | Rate limit separate invocations; existing native trigger `for:` support remains unchanged | Pending |
+| 3 — Routine cooldown | Rate limit separate invocations; existing native trigger `for:` support remains unchanged | Complete; 449 Python tests / 97.55%, 34 frontend tests; lint/hassfest/HACS green; live manual/trigger/expiry/edit/restart/delete checks passed |
 | 9 — Calendar, events, statistics | HA calendar entity, routine lifecycle events, last-run/run-count reporting | Pending |
 
 Feature 1 decisions: mirror routine management's admin-only optional-response API,
@@ -133,6 +133,17 @@ polar events and malformed imported windows fail closed. Force on retains its ex
 holiday-window bypass. Solar windows apply to holiday active_hours/active_window; explicit
 routine time_window conditions remain clock-only. Midnight/endpoint timers refresh
 directly (no debouncer delay), and core location/timezone updates request recalculation.
+
+Feature 3 decisions: per-routine `cooldown` in seconds (0–86400; fractions allowed,
+default 0 disables), keyed case-insensitively and shared by all invocation sources.
+Start at accepted admission (including pending queue jobs); condition failures,
+pre-admission validation failures, overlap skips and cooldown skips do not consume or
+extend it. Already-queued work is not delayed by cooldown. Stop/cancellation/failure
+and Force off/on do not reset it; skip_conditions does not bypass it. Monotonic
+entry-owned runtime state survives edits/refreshes; current duration applies to the
+last accepted run, even if cooldown was previously disabled. Successful deletion
+clears it; reload/restart resets elapsed state but preserves configuration. Add editor
+control and list_routines cooldown/remaining snapshots; no extra storage or timers.
 
 ### Resolved from the Phase 2 gap list
 

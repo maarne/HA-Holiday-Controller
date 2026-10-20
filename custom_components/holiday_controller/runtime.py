@@ -70,8 +70,8 @@ async def async_execute_routine(
 ) -> SequenceJob | None:
     """Run a stored routine after evaluating its conditions.
 
-    Returns the started job, or ``None`` when the conditions were not met or the
-    overlap policy skipped it. Raises ``ServiceValidationError`` for an unknown
+    Returns the started job, or ``None`` when conditions/cooldown/overlap skip it.
+    Raises ``ServiceValidationError`` for an unknown
     id or invalid step parameters, and when the controller is forced off.
     """
     engine = get_engine(hass)
@@ -98,6 +98,16 @@ async def async_execute_routine(
             )
             return None
 
+    remaining = engine.cooldowns.remaining(routine.id, routine.cooldown)
+    if remaining > 0:
+        _LOGGER.debug(
+            "Routine %r (%s) skipped: cooldown has %.3f seconds remaining",
+            routine.id,
+            source,
+            remaining,
+        )
+        return None
+
     try:
         steps = prepare_steps(routine.steps, data, engine.sound.default_players)
     except ValueError as err:
@@ -105,6 +115,9 @@ async def async_execute_routine(
 
     job = engine.sequences.start(f"routine:{routine.id}", steps, policy=routine.policy)
     if job is not None:
+        # No await separates the check, admission and record: simultaneous HA
+        # trigger/service callbacks cannot both pass the same cooldown gate.
+        engine.cooldowns.record(routine.id)
         engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
     else:
         _LOGGER.info(

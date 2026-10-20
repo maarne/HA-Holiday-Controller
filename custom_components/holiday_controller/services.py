@@ -247,6 +247,12 @@ async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
                 "name": name or routine_id or "",
                 "valid": routine is not None,
                 "busy": bool(routine) and f"routine:{routine.id}" in running,
+                "cooldown": routine.cooldown if routine else 0.0,
+                "cooldown_remaining": engine.cooldowns.remaining(
+                    routine.id, routine.cooldown
+                )
+                if routine
+                else 0.0,
                 "definition": dict(item) if isinstance(item, Mapping) else item,
             }
         )

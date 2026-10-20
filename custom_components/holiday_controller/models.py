@@ -79,14 +79,14 @@ class Routine:
 
     id: str
     name: str = ""
-    # Raw trigger config, kept for Phase 6 (routines are invoked via run_routine
-    # or the blueprints, not subscribed by the integration yet).
+    # Raw HA-native trigger config; subscribed by the integration itself.
     trigger: list[Any] = field(default_factory=list)
     # Parsed condition.Condition objects (implicit AND); see condition.py.
     conditions: list[Any] = field(default_factory=list)
     # Parsed actions.sequence.SequenceStep objects.
     steps: list[Any] = field(default_factory=list)
     policy: str = "interrupt"  # queue | interrupt | skip
+    cooldown: float = 0.0  # minimum seconds between accepted invocations
 
 
 @dataclass(slots=True)

@@ -221,7 +221,7 @@
     },
     "run_routine": {
       "name": "Run routine",
-      "description": "Runs a configured routine after checking its conditions (holiday, time window, weekdays, light level).",
+      "description": "Runs a configured routine after checking its conditions and cooldown. Repeated calls during cooldown are skipped.",
       "fields": {
         "routine_id": {
           "name": "Routine",
@@ -229,7 +229,7 @@
         },
         "skip_conditions": {
           "name": "Skip conditions",
-          "description": "Run the routine even when its conditions are not met (e.g. for manual testing from a dashboard)."
+          "description": "Run even when conditions are not met. Does not bypass the routine cooldown or force-off override."
         }
       }
     },
@@ -244,14 +244,14 @@
     },
     "list_routines": {
       "name": "List routines",
-      "description": "Returns stored routine definitions plus holidays, palettes and audio for the visual editor. Administrator only.",
+      "description": "Returns routine definitions and cooldown remaining snapshots plus holidays, palettes and audio for the visual editor. Administrator only.",
       "fields": {}
     },
     "save_routine": {
       "name": "Save routine",
       "description": "Create or replace a routine by id, validating its triggers, conditions and actions. Trigger subscriptions update immediately. Administrator only.",
       "fields": {
-        "routine": {"name": "Routine", "description": "Full routine definition (id, name, trigger, condition, actions, policy)."}
+        "routine": {"name": "Routine", "description": "Full routine definition (id, name, trigger, condition, actions, policy, cooldown in seconds)."}
       }
     },
     "delete_routine": {

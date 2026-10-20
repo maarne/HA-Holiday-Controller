@@ -14,6 +14,8 @@ automations — with holiday/time/weekday gating handled for you.
 Development since v0.1.0: the sidebar now also has a full **Holidays** manager,
 so new and existing calendars can be edited without YAML, plus sun-relative holiday
 windows such as `sunset-30 to sunrise+15` and Dark/Dusk presets.
+Per-routine **cooldown** also prevents repeated manual/motion requests from restarting
+an effect; configure seconds in the editor or `cooldown: 60` in a routine definition.
 
 ## Documentation
 
@@ -185,7 +187,12 @@ Holiday management uses the parallel `list_holidays` / `save_holiday` /
 
 `routine_id` is matched case-insensitively. An unknown id raises a validation error;
 if the routine's conditions fail, the call logs at debug level and returns without
-starting any action (use `skip_conditions: true` to force a run). Audio assets resolve
+starting any action (use `skip_conditions: true` to skip those checks). A configured
+routine `cooldown` (0–86400 seconds, default 0) gates both manual and triggered runs;
+skipped attempts do not extend it. `skip_conditions` and Force on do not bypass it.
+Cooldown starts at acceptance (including queue admission), not completion; elapsed
+state resets on reload/restart. Admin `list_routines` reports remaining-time snapshots.
+See [Cooldown](docs/routines.md#cooldown). Audio assets resolve
 to `media-source://holiday_controller/audio/<asset>`; a full URI passed as `asset`
 is used as-is.
 

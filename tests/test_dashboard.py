@@ -58,9 +58,11 @@ SEED = {
 
 
 @pytest.fixture
-async def dashboard(hass, tmp_path, monkeypatch, light_calls, media_calls):
+async def dashboard(hass, tmp_path, freezer, light_calls, media_calls):
     hass.config.config_dir = str(tmp_path)
-    monkeypatch.setattr(dt_util, "now", lambda: datetime(2026, 10, 19, 12))
+    # Freeze the entire clock: patching only local now() can schedule boundaries
+    # in the real past once October 19 has elapsed, repeatedly firing timers.
+    freezer.move_to(datetime(2026, 10, 19, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE))
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Holiday Automation Controller",

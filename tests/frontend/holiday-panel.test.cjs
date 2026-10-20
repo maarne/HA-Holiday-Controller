@@ -145,6 +145,7 @@ test("new routines get a slugged id and blank sections", async () => {
     condition: [],
     actions: [],
     policy: "interrupt",
+    cooldown: 0,
   });
 });
 
@@ -425,4 +426,32 @@ test("solar mappings round-trip and clearing the window keeps weekdays", async (
   input.listeners.change();
   assert.equal(panel._draft.active_hours, undefined);
   assert.deepEqual(plain(panel._draft.weekdays), ["fri"]);
+});
+
+test("routine cooldown field defaults to zero and saves fractional seconds", async () => {
+  const { panel, calls } = await setup();
+  panel._selectRoutine("motion");
+  let input = fieldInput(panel, "Cooldown (seconds)");
+  assert.equal(input.value, "0");
+  assert.equal(input.min, "0");
+  assert.equal(input.max, "86400");
+  input.value = "30.5";
+  input.listeners.change();
+  await panel._save();
+  const saved = calls.find(([service]) => service === "save_routine")[1].routine;
+  assert.equal(saved.cooldown, 30.5);
+  panel._newRoutine();
+  input = fieldInput(panel, "Cooldown (seconds)");
+  input.value = "";
+  input.listeners.change();
+  assert.equal(panel._payload().cooldown, 0);
+});
+
+test("save-and-run reports a request rather than promising cooldown bypass", async () => {
+  const { panel } = await setup();
+  panel._selectRoutine("motion");
+  panel._draft.cooldown = 60;
+  await panel._saveAndRun();
+  assert.ok(panel._msg.textContent.includes("Run requested"));
+  assert.ok(panel._msg.textContent.includes("cooldown"));
 });

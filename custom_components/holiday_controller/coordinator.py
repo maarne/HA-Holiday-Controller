@@ -64,7 +64,7 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store_lock = asyncio.Lock()
         self._closing = False
         self._boundary_unsub: CALLBACK_TYPE | None = None
-        self._config_unsub = hass.bus.async_listen(
+        self._config_unsub: CALLBACK_TYPE | None = hass.bus.async_listen(
             EVENT_CORE_CONFIG_UPDATE, self._config_changed
         )
 
@@ -77,7 +77,9 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_shutdown(self) -> None:
         """Join controls before the next entry can reload their persisted state."""
         self._closing = True
-        self._config_unsub()
+        if self._config_unsub is not None:
+            self._config_unsub()
+            self._config_unsub = None
         self._cancel_boundary_refresh()
         async with self._control_lock:
             pass
@@ -209,6 +211,8 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return False
             stored["routines"] = kept
             await self.store.async_save(stored)
+            if engine := self.hass.data.get(DOMAIN, {}).get(DATA_ENGINE):
+                engine.cooldowns.forget(routine_id)
             self.async_set_updated_data(self._evaluate(stored))
             return True
 
@@ -286,6 +290,7 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._closing:
             return
 
+        @callback
         def _tick(_now: datetime) -> None:
             self._boundary_unsub = None
             if self._closing:

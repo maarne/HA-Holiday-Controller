@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -98,3 +99,34 @@ async def test_coordinator_schedules_and_clears_boundary_refresh(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert coordinator._boundary_unsub is None
+
+
+async def test_boundary_uses_ha_event_loop_callback_and_shutdown_is_idempotent(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    from custom_components.holiday_controller import coordinator as module
+
+    scheduled = []
+
+    def track(_hass, action, when):
+        scheduled.append((action, when))
+        return lambda: None
+
+    monkeypatch.setattr(module, "async_track_point_in_utc_time", track)
+    entry = MockConfigEntry(
+        domain="holiday_controller", title="Holiday Controller", data={}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coordinator = hass.data["holiday_controller"][entry.entry_id]
+    refresh = AsyncMock()
+    monkeypatch.setattr(coordinator, "async_refresh", refresh)
+    action, when = scheduled[-1]
+    # Dispatch exactly as HA's event helper does, rather than calling the
+    # closure directly (which would hide a missing @callback annotation).
+    hass.async_run_hass_job(HassJob(action), when)
+    await hass.async_block_till_done()
+    refresh.assert_awaited_once()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await coordinator.async_shutdown()
+    assert coordinator._config_unsub is None

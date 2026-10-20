@@ -340,7 +340,7 @@ class HolidayPanel extends HTMLElement {
   _newRoutine() {
     this._selected = null;
     this._raw = {};
-    this._draft = { id: "", name: "", trigger: [], condition: [], actions: [], policy: "interrupt" };
+    this._draft = { id: "", name: "", trigger: [], condition: [], actions: [], policy: "interrupt", cooldown: 0 };
     this._renderList();
     this._renderEditor();
   }
@@ -425,6 +425,12 @@ class HolidayPanel extends HTMLElement {
     });
     head.append(nameLabel, nameInput, idLabel, this._idInput, policyLabel, policySelect);
     this._editor.append(head);
+    this._editor.append(this._field(number("cooldown", "Cooldown (seconds)", {
+      min: 0, max: 86400, step: "any",
+      hint: "0 disables. Minimum interval between accepted manual/triggered runs (including queued jobs). Skipped attempts do not extend it; reload/restart resets elapsed cooldown.",
+    }), { cooldown: draft.cooldown ?? 0 }, value => {
+      draft.cooldown = value === undefined ? 0 : value;
+    }));
 
     this._editor.append(this._section("trigger", "Triggers", "state", (config) => config.platform));
     this._editor.append(this._section("condition", "Conditions (all must match)", "holiday", this._conditionKind));
@@ -967,7 +973,7 @@ class HolidayPanel extends HTMLElement {
     if (!id) return;
     try {
       await this._call("run_routine", { routine_id: id }, false);
-      this._setMessage(`Ran “${id}”. Conditions are still checked.`);
+      this._setMessage(`Run requested for “${id}”. Conditions, cooldown and overlap policy still apply.`);
     } catch (error) {
       this._setMessage(error?.message || String(error), true);
     }

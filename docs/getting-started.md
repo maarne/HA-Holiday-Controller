@@ -145,7 +145,10 @@ actions. You can write it in YAML (above, in the same block) or build it visuall
    then *Delay 8* s, then *Fade out*, then *Turn off*.
 4. *(Optional)* add a **condition** — e.g. holiday `Halloween`.
 5. *(Optional)* add a **trigger** — e.g. state `binary_sensor.porch_motion` → `on`.
-6. Click **Save**. With a trigger attached, the routine now fires **by itself** — no
+6. Optionally set **Cooldown (seconds)**, e.g. `60`, to ignore repeat requests for
+   one minute after a run is accepted. `0` disables it. Manual and triggered runs share
+   the timer; it resets on integration reload/restart, while the setting persists.
+7. Click **Save**. With a trigger attached, the routine now fires **by itself** — no
    automation needed. **Save & run now** saves and tries it immediately.
 
 The editor covers the common shapes with guided fields; anything unusual can be edited
@@ -209,6 +212,7 @@ players, and any `input_boolean` works as a fake motion sensor.
 
 > A triggered run is gated exactly like a manual one. If the routine's conditions fail,
 > nothing starts. Use `skip_conditions: true` on `run_routine` to force one run.
+> This skips conditions only — it does not bypass cooldown or Force off.
 
 ---
 
@@ -272,7 +276,7 @@ the integration's **Configure** options, and can also import from a public URL. 
 
 | Symptom | Check |
 |---|---|
-| Routine never runs | Is the routine's `condition` satisfied now? Is the override `force_off`? Are the target lights/media players reachable? |
+| Routine never runs | Are its conditions satisfied, cooldown expired, and override not `force_off`? Are the targets reachable? `list_routines` reports remaining cooldown seconds. |
 | Trigger does nothing | The routine must list the trigger. Test the platform (e.g. `state` `to: "on"`) — an invalid trigger is logged and skipped, the routine is kept. |
 | Sensor shows `none` | No holiday is active or upcoming. Open the Holidays tab and check its date and enabled flag. YAML is imported only once (§2). |
 | Sound doesn't play | Is the asset uploaded and its format supported? Are default players configured, or targets given? Watch **Settings → System → Logs** for `holiday_controller`. |

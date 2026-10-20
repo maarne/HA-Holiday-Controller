@@ -215,7 +215,7 @@ save_routine:
   fields:
     routine:
       required: true
-      example: '{"id": "porch_scare", "name": "Porch Scare", "trigger": [{"platform": "state", "entity_id": "binary_sensor.porch_motion", "to": "on"}], "condition": [{"holiday": "Halloween"}], "actions": [{"play_sound": {"asset": "thunder"}}]}'
+      example: '{"id": "porch_scare", "name": "Porch Scare", "cooldown": 60, "trigger": [{"platform": "state", "entity_id": "binary_sensor.porch_motion", "to": "on"}], "condition": [{"holiday": "Halloween"}], "actions": [{"play_sound": {"asset": "thunder"}}]}'
       selector:
         object:
 
