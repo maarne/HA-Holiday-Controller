@@ -42,8 +42,10 @@ These are the platform-style triggers the engine is built and tested against:
 | `webhook` | an HTTP request to `webhook_id` | external triggers |
 
 Home Assistant 2026 also ships newer *descriptor-style* triggers (device-class triggers,
-calendar, template, …). Only platforms HA exposes as **platform-style** triggers can be
-used here. Anything else is logged and skipped without breaking the integration.
+calendar, template, …). Advanced definitions can use HA's dotted trigger keys in the
+`platform` field; `calendar.event_started` targeting the integration's own calendar is
+tested. See [Calendar](calendar.md). Unsupported definitions are logged and skipped
+without breaking the integration; the guided editor only covers the common shapes.
 
 ## Notes
 

@@ -455,3 +455,15 @@ test("save-and-run reports a request rather than promising cooldown bypass", asy
   assert.ok(panel._msg.textContent.includes("Run requested"));
   assert.ok(panel._msg.textContent.includes("cooldown"));
 });
+
+test("routine statistics are readable snapshots and never become editable definition fields", async () => {
+  const { panel, calls } = await setup();
+  panel._data.routines = panel._data.routines.map(routine => ({ ...routine, statistics: { run_count: 4, last_run: "2026-10-20T00:00:00+00:00", last_status: "done" } }));
+  panel._selectRoutine("motion");
+  const summary = descendants(panel._editor).find(node => node.tagName === "p" && node.textContent.startsWith("Runs:"));
+  assert.ok(summary.textContent.includes("Runs: 4"));
+  assert.ok(summary.textContent.includes("Last status: done"));
+  assert.ok(summary.textContent.includes("Refresh to update"));
+  await panel._save();
+  assert.equal(calls.find(([service]) => service === "save_routine")[1].routine.statistics, undefined);
+});

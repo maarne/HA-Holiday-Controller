@@ -213,6 +213,7 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.store.async_save(stored)
             if engine := self.hass.data.get(DOMAIN, {}).get(DATA_ENGINE):
                 engine.cooldowns.forget(routine_id)
+                engine.statistics.forget(routine_id)
             self.async_set_updated_data(self._evaluate(stored))
             return True
 

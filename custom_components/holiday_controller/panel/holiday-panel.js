@@ -425,6 +425,8 @@ class HolidayPanel extends HTMLElement {
     });
     head.append(nameLabel, nameInput, idLabel, this._idInput, policyLabel, policySelect);
     this._editor.append(head);
+    const statistics = this._data.routines.find(routine => routine.id === this._selected)?.statistics || {};
+    this._editor.append(el("p", `Runs: ${statistics.run_count || 0} · Last run: ${statistics.last_run || "Never"} · Last status: ${statistics.last_status || "—"}. Refresh to update.`, "muted"));
     this._editor.append(this._field(number("cooldown", "Cooldown (seconds)", {
       min: 0, max: 86400, step: "any",
       hint: "0 disables. Minimum interval between accepted manual/triggered runs (including queued jobs). Skipped attempts do not extend it; reload/restart resets elapsed cooldown.",

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **HA calendar** — a read-only all-day calendar for enabled holiday date rules,
+  including overlapping/cross-year events, native event queries and calendar triggers.
+- **Routine lifecycle events** — correlated started/finished/failed events with run
+  IDs, source, UTC timestamps, duration and final status, without raw action secrets.
+- **Persistent run statistics** — native per-routine count/last-run sensors, aggregate
+  completion/cancellation/failure totals, editor summaries and `list_routines` snapshots.
+  Batched storage is flushed on unload; entities are added/deleted live with routines.
 - **Routine cooldown** — configurable seconds (0–86400, default disabled), shared
   across manual and triggered runs using a monotonic clock. Accepted/queued jobs
   start the interval; rejected attempts do not extend it. Includes editor controls,
@@ -29,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancelling a queued job no longer cancels its predecessor; jobs cancelled before
+  task entry are finalized once. Deferred sequence entry keeps cooldown admission
+  atomic before lifecycle-triggered automations can run.
 - Boundary refresh callbacks are marked HA event-loop callbacks, avoiding worker-
   thread task creation. Repeated shutdown no longer removes a listener twice.
 - **Save & run now** reports a run request rather than promising execution when

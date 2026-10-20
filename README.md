@@ -16,11 +16,15 @@ so new and existing calendars can be edited without YAML, plus sun-relative holi
 windows such as `sunset-30 to sunrise+15` and Dark/Dusk presets.
 Per-routine **cooldown** also prevents repeated manual/motion requests from restarting
 an effect; configure seconds in the editor or `cooldown: 60` in a routine definition.
+The integration now also exposes a read-only **HA calendar**, correlated routine
+**lifecycle events**, and persistent per-routine **run-count/last-run sensors**.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — install → first holiday → first routine.
 - [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
+- [HA calendar](docs/calendar.md) — all-day holiday dates, queries and native triggers.
+- [Events & statistics](docs/observability.md) — lifecycle events, sensors and persistence.
 - [Routines](docs/routines.md) — schema, conditions, steps, overlap policy.
 - [Triggers](docs/triggers.md) — fire routines with no automation.
 - [Fades](docs/fades.md) — modes, curves, colours, palettes, flood protection.

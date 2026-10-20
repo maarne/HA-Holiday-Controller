@@ -86,19 +86,24 @@ holiday_controller:
 ### Verify
 
 Under **Developer Tools → States**,
-   `sensor.holiday_automation_controller_current_holiday` shows `Halloween` while today is
-   date-active (October 31), `upcoming:Halloween` when the next holiday is within a week,
-   and `none` otherwise. Its `active` and `in_window` attributes tell you whether the
-   holiday's date is active and whether the time/weekday window is open right now.
+`sensor.holiday_automation_controller_current_holiday` shows `Halloween` while today is
+date-active (October 31), `upcoming:Halloween` when the next holiday is within a week,
+and `none` otherwise. Its `active` and `in_window` attributes tell you whether the
+holiday's date is active and whether the time/weekday window is open right now.
 
 You now have these entities plus a **Holiday Controller** entry in the **sidebar** (the
 holiday/routine editor, administrators only):
 
-   | Entity | What it is |
-   |---|---|
-   | `sensor.holiday_automation_controller_current_holiday` | Active/upcoming holiday, window and weekday state |
-   | `select.holiday_automation_controller_override` | `auto` / `force_on` / `force_off` |
-   | `number.holiday_automation_controller_master_volume` | Global sound volume (0–100 %) |
+| Entity | What it is |
+|---|---|
+| `sensor.holiday_automation_controller_current_holiday` | Active/upcoming holiday, window and weekday state |
+| `select.holiday_automation_controller_override` | `auto` / `force_on` / `force_off` |
+| `number.holiday_automation_controller_master_volume` | Global sound volume (0–100 %) |
+| `calendar.holiday_automation_controller` | Read-only all-day calendar of enabled holiday dates |
+
+Open HA's **Calendar** panel or add a native calendar card to see your holidays.
+Dates remain visible independently of active hours and controller overrides. See
+the [calendar guide](calendar.md).
 
 > **After the first start the store wins.** Editing this YAML block later has no effect.
 > Use the sidebar editor for subsequent changes, even if the integration was originally
@@ -153,6 +158,11 @@ actions. You can write it in YAML (above, in the same block) or build it visuall
 
 The editor covers the common shapes with guided fields; anything unusual can be edited
 as raw JSON per item.
+
+Each saved routine also gets **run count**, **last run** and **busy** entities, without
+a restart. The count increases when execution actually starts; skipped/cooldown requests
+do not count. Counts/timestamps survive restarts. The editor shows a statistics snapshot;
+use **Refresh** after running. See [events and statistics](observability.md).
 
 ### Option B — YAML
 
@@ -302,6 +312,7 @@ logger:
 | Audio metadata | `.storage/holiday_controller_audio` | yes |
 | Uploaded audio files | `<config>/holiday_audio/` | yes |
 | Override & master volume | `.storage/holiday_controller_controls` | yes |
+| Routine totals/latest timestamps | `.storage/holiday_controller_statistics` | yes |
 
 Removing the integration keeps this data, so re-adding it does not erase your setup.
 

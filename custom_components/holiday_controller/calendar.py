@@ -4,12 +4,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 
+from homeassistant.components.calendar import CalendarEntity, CalendarEvent
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .const import DOMAIN
 from .models import ActiveWindow, DateRule, Holiday
 from .windows import has_solar, solar_intervals
+
+if TYPE_CHECKING:
+    from .coordinator import HolidayControllerCoordinator
 
 
 @dataclass(slots=True)
@@ -218,3 +228,98 @@ def find_active_holiday(
                 best = occ
             continue
     return best
+
+
+def holiday_events(
+    holidays: list[Holiday], start: datetime, end: datetime
+) -> list[CalendarEvent]:
+    """Expand enabled holiday dates into all-day events overlapping [start, end).
+
+    Scan adjacent anchor years too: spans wrap New Year, and relative offsets
+    (up to ±366 days) can move an occurrence across two calendar-year boundaries.
+    Calendar dates deliberately ignore runtime overrides, hours and weekdays.
+    """
+    start, end = dt_util.as_utc(start), dt_util.as_utc(end)
+    if end <= start:
+        return []
+    first_year = max(1, dt_util.as_local(start).year - 2)
+    last_year = min(9999, dt_util.as_local(end).year + 2)
+    events = []
+    for holiday in holidays:
+        if not holiday.enabled or holiday.date_rule is None:
+            continue
+        for year in range(first_year, last_year + 1):
+            try:
+                occurrence = evaluate_date_rule(holiday.date_rule, year)
+                beginning, ending = (
+                    occurrence
+                    if isinstance(occurrence, tuple)
+                    else (occurrence, occurrence)
+                )
+                event = CalendarEvent(
+                    start=beginning,
+                    end=ending + timedelta(days=1),
+                    summary=holiday.name,
+                    uid=f"{holiday.id}:{beginning.isoformat()}",
+                    description=(
+                        f"Holiday ID: {holiday.id}. Active hours and weekday "
+                        "gates are configured in Holiday Controller."
+                    ),
+                )
+            except ValueError, OverflowError:
+                # A legacy invalid definition must not break every event query.
+                continue
+            if (
+                dt_util.as_utc(event.start_datetime_local) < end
+                and dt_util.as_utc(event.end_datetime_local) > start
+            ):
+                events.append(event)
+    return sorted(events, key=lambda event: (event.start, event.end, event.uid))
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Expose the holiday store as one read-only Home Assistant calendar."""
+    async_add_entities([HolidayCalendar(hass.data[DOMAIN][entry.entry_id], entry)])
+
+
+class HolidayCalendar(
+    CoordinatorEntity["HolidayControllerCoordinator"], CalendarEntity
+):
+    """All enabled holiday dates, independent of the controller's current override."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_icon = "mdi:calendar-star"
+
+    def __init__(
+        self, coordinator: HolidayControllerCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the stable calendar identity and device association."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_holidays"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)}, name="Holiday Automation Controller"
+        )
+
+    @property
+    def event(self) -> CalendarEvent | None:
+        """Return the first active event, or the next upcoming occurrence."""
+        now = dt_util.now()
+        events = holiday_events(
+            (self.coordinator.data or {}).get("holidays", []),
+            now,
+            now + timedelta(days=732),
+        )
+        return events[0] if events else None
+
+    async def async_get_events(
+        self, hass: HomeAssistant, start_date: datetime, end_date: datetime
+    ) -> list[CalendarEvent]:
+        """Return all enabled occurrences in the requested range, including overlaps."""
+        return holiday_events(
+            (self.coordinator.data or {}).get("holidays", []), start_date, end_date
+        )

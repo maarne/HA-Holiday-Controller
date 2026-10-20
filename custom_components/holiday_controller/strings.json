@@ -244,7 +244,7 @@
     },
     "list_routines": {
       "name": "List routines",
-      "description": "Returns routine definitions and cooldown remaining snapshots plus holidays, palettes and audio for the visual editor. Administrator only.",
+      "description": "Returns routine definitions, run statistics and cooldown remaining snapshots plus holidays, palettes and audio for the visual editor. Administrator only.",
       "fields": {}
     },
     "save_routine": {

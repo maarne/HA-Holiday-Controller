@@ -4,18 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .condition import WEEKDAY_NAMES
-from .const import DATA_ENGINE, DOMAIN, SIGNAL_ROUTINES_UPDATED
+from .const import (
+    DATA_ENGINE,
+    DOMAIN,
+    SIGNAL_ROUTINES_UPDATED,
+    SIGNAL_STATISTICS_UPDATED,
+)
 from .coordinator import HolidayControllerCoordinator
 from .models import ActiveWindow
+from .routine_entities import RoutineEntity, async_setup_routine_entities
 from .windows import format_endpoint, has_solar
 
 
@@ -28,6 +39,14 @@ async def async_setup_entry(
     coordinator: HolidayControllerCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [CurrentHolidaySensor(coordinator, entry)]
     async_add_entities(entities)
+    await async_setup_routine_entities(
+        hass,
+        entry,
+        lambda routine: [
+            RoutineStatisticsSensor(coordinator, entry, routine, "run_count"),
+            RoutineStatisticsSensor(coordinator, entry, routine, "last_run"),
+        ],
+    )
 
 
 class CurrentHolidaySensor(
@@ -132,3 +151,44 @@ def _format_window(window: ActiveWindow) -> str:
             f"{format_endpoint(window.end, compact=True)}"
         )
     return " ".join(parts)
+
+
+class RoutineStatisticsSensor(RoutineEntity, SensorEntity):
+    """Native count/timestamp entities, updated on execution lifecycle events."""
+
+    def __init__(self, coordinator, entry, routine, kind: str) -> None:
+        super().__init__(coordinator, entry, routine, kind, kind.replace("_", " "))
+        self.kind = kind
+        self.statistics = coordinator.hass.data[DOMAIN][DATA_ENGINE].statistics
+        if kind == "last_run":
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+        else:
+            self._attr_state_class = SensorStateClass.TOTAL
+            self._attr_icon = "mdi:counter"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_STATISTICS_UPDATED, self._statistics_changed
+            )
+        )
+
+    @callback
+    def _statistics_changed(self, routine_key: str) -> None:
+        if routine_key == self.routine_id.lower():
+            self.async_write_ha_state()
+
+    @property
+    def native_value(self):
+        value = self.statistics.snapshot(self.routine_id)[self.kind]
+        if self.kind == "last_run":
+            return dt_util.parse_datetime(value) if value else None
+        return value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "routine_id": self.routine_id,
+            **self.statistics.snapshot(self.routine_id),
+        }

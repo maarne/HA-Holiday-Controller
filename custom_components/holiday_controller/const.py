@@ -53,8 +53,13 @@ DATA_ENGINE = "engine"
 DATA_COORDINATOR = "coordinator"
 DATA_AUDIO = "audio"
 DATA_TRIGGERS = "triggers"
+DATA_ENTITY_MANAGERS = "routine_entity_managers"
 OVERRIDE_MODES = ("auto", "force_on", "force_off")
 SIGNAL_ROUTINES_UPDATED = f"{DOMAIN}_routines_updated"
+SIGNAL_STATISTICS_UPDATED = f"{DOMAIN}_statistics_updated"
+EVENT_ROUTINE_STARTED = f"{DOMAIN}_routine_started"
+EVENT_ROUTINE_FINISHED = f"{DOMAIN}_routine_finished"
+EVENT_ROUTINE_FAILED = f"{DOMAIN}_routine_failed"
 
 # Holiday/routine editor panel and the Phase 5 Lovelace card module.
 PANEL_URL_PATH = "holiday-controller"

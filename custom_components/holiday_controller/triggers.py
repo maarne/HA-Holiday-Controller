@@ -125,15 +125,22 @@ class TriggerEngine:
         async def _action(
             run_variables: dict[str, Any], context: Context | None = None
         ) -> None:
-            await self._async_fire(routine_id, run_variables)
+            await self._async_fire(routine_id, run_variables, context)
 
         return _action
 
-    async def _async_fire(self, routine_id: str, run_variables: dict[str, Any]) -> None:
+    async def _async_fire(
+        self,
+        routine_id: str,
+        run_variables: dict[str, Any],
+        context: Context | None = None,
+    ) -> None:
         """Run a routine in response to a trigger, logging refusals."""
         _LOGGER.debug("Trigger fired for routine %r: %s", routine_id, run_variables)
         try:
-            await async_execute_routine(self.hass, routine_id, source="trigger")
+            await async_execute_routine(
+                self.hass, routine_id, source="trigger", context=context
+            )
         except Exception:  # noqa: BLE001 - a refusal must not crash the trigger
             _LOGGER.warning(
                 "Routine %r was triggered but could not run", routine_id, exc_info=True

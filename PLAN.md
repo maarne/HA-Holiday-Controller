@@ -115,7 +115,7 @@ User-selected order: **1 → 2 → 3 → 9** from the proposed feature list.
 | 1 — Holiday manager | Admin `list_holidays` / `save_holiday` / `delete_holiday`; sidebar Routines/Holidays tabs; full builder + raw JSON; immediate calendar updates | Complete; 378 Python tests / 97.28%, 30 frontend tests; lint/hassfest/HACS green; live create/edit/disable/restart/delete passed |
 | 2 — Sun-relative windows | Sunrise/sunset/dawn/dusk offsets for holiday windows; Dark/Dusk presets; accurate boundary scheduling and tests | Complete; 412 Python tests / 97.44%, 32 frontend tests; lint/hassfest/HACS green; live presets/offsets/mixed endpoints/restart/display/delete passed |
 | 3 — Routine cooldown | Rate limit separate invocations; existing native trigger `for:` support remains unchanged | Complete; 449 Python tests / 97.55%, 34 frontend tests; lint/hassfest/HACS green; live manual/trigger/expiry/edit/restart/delete checks passed |
-| 9 — Calendar, events, statistics | HA calendar entity, routine lifecycle events, last-run/run-count reporting | Pending |
+| 9 — Calendar, events, statistics | HA calendar entity, routine lifecycle events, last-run/run-count reporting | Complete; 477 Python tests / 97.74%, 35 frontend tests; lint/hassfest/HACS green; live calendar/events/entities/persistence/cleanup passed |
 
 Feature 1 decisions: mirror routine management's admin-only optional-response API,
 share the store lock, validate interactive saves strictly, preserve unrelated/unknown
@@ -144,6 +144,21 @@ entry-owned runtime state survives edits/refreshes; current duration applies to 
 last accepted run, even if cooldown was previously disabled. Successful deletion
 clears it; reload/restart resets elapsed state but preserves configuration. Add editor
 control and list_routines cooldown/remaining snapshots; no extra storage or timers.
+
+Feature 9 decisions (user-selected): read-only **all-day holiday dates**, not timed
+execution windows; **persistent per-routine aggregates** rather than session-only
+counts or unbounded history. Calendar expands enabled date rules independently of
+hours/weekdays/overrides, using exclusive event ends and stable occurrence UIDs.
+Count actual execution starts, not queue admission or skipped attempts. Emit correlated
+routine_started / routine_finished / routine_failed events; finished is exactly once
+for every admitted job (including cancellation before start), with failed an extra
+notification sharing the terminal payload. Propagate HA context, expose safe metadata
+only, not raw exception/action/audio secrets. Persistent counters/timestamps live in
+`.storage/holiday_controller_statistics`, fixed-window batched writes plus unload flush.
+Unclean restored running state is marked interrupted without fabricated terminal events.
+Deleting/recreating an ID cannot be updated by an old in-flight run. Add native count/
+timestamp sensors, editor/API snapshots and live sensor/busy-entity lifecycle management.
+Docs: `docs/calendar.md` and `docs/observability.md`. Keep elapsed cooldown session-only.
 
 ### Resolved from the Phase 2 gap list
 

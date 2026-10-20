@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -17,6 +17,9 @@ from .fades import spec_from_dict as fade_spec_from_dict
 from .lights import async_turn_off, async_turn_on, parse_color
 from .sound import SoundPlayer
 from .sound import spec_from_dict as sound_spec_from_dict
+
+if TYPE_CHECKING:
+    from ..statistics import RoutineRun
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +64,10 @@ class SequenceJob:
     status: str = "pending"  # pending|running|done|cancelled|skipped|failed
     cancel_reason: str | None = None
     error: str | None = None
+    error_type: str | None = None
     fade_jobs: list[FadeJob] = field(default_factory=list)
+    routine_run: RoutineRun | None = None
+    finalized: bool = False
 
 
 class SequenceRunner:
@@ -92,6 +98,7 @@ class SequenceRunner:
         steps: list[SequenceStep],
         *,
         policy: str = "interrupt",
+        routine_run: RoutineRun | None = None,
     ) -> SequenceJob | None:
         """Start a sequence honoring the overlap policy.
 
@@ -122,13 +129,38 @@ class SequenceRunner:
                 "Queueing sequence %s behind %s", key, [job.key for job in conflicts]
             )
 
-        job = SequenceJob(key=key, steps=steps, policy=policy, targets=targets)
+        job = SequenceJob(
+            key=key,
+            steps=steps,
+            policy=policy,
+            targets=targets,
+            routine_run=routine_run,
+        )
         self._jobs.append(job)
         async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
         job.task = self.hass.async_create_task(
-            self._async_run(job, conflicts if policy == "queue" else ())
+            self._async_run(job, conflicts if policy == "queue" else ()),
+            eager_start=False,
         )
+        job.task.add_done_callback(lambda task: self._task_done(job, task))
         return job
+
+    def _task_done(self, job: SequenceJob, task: asyncio.Task) -> None:
+        """Cancellation before coroutine entry still has exactly one terminal event."""
+        if task.cancelled() and not job.finalized:
+            job.status = "cancelled"
+            job.cancel_reason = job.cancel_reason or "cancelled"
+        self._finish_job(job)
+
+    def _finish_job(self, job: SequenceJob) -> None:
+        if job.finalized:
+            return
+        job.finalized = True
+        if job in self._jobs:
+            self._jobs.remove(job)
+        if job.routine_run is not None:
+            job.routine_run.finished(job.status, job.cancel_reason, job.error_type)
+        async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
 
     def cancel(
         self, targets: list[str] | None = None, reason: str = "cancelled"
@@ -170,14 +202,20 @@ class SequenceRunner:
                 if other.task is None:
                     continue
                 try:
-                    await other.task
+                    # Cancelling a queued job must not cancel its predecessor.
+                    await asyncio.shield(other.task)
                 except asyncio.CancelledError:
-                    if job.cancel_reason is not None:
+                    if (
+                        job.cancel_reason is not None
+                        or asyncio.current_task().cancelling()
+                    ):
                         raise  # we were cancelled ourselves
                     # The predecessor died (interrupted/failed); proceed anyway.
             if job.cancel_reason is not None:
                 raise asyncio.CancelledError()
             job.status = "running"
+            if job.routine_run is not None:
+                job.routine_run.started()
             _LOGGER.debug("Sequence %s running (%d steps)", job.key, len(job.steps))
             for step in job.steps:
                 await self._async_run_step(job, step)
@@ -185,15 +223,15 @@ class SequenceRunner:
             _LOGGER.debug("Sequence %s done", job.key)
         except asyncio.CancelledError:
             job.status = "cancelled"
+            job.cancel_reason = job.cancel_reason or "cancelled"
             _LOGGER.debug("Sequence %s cancelled: %s", job.key, job.cancel_reason)
         except Exception as err:  # noqa: BLE001 - jobs must not leak exceptions
             job.status = "failed"
             job.error = str(err)
+            job.error_type = type(err).__name__
             _LOGGER.exception("Sequence %s failed: %s", job.key, err)
         finally:
-            if job in self._jobs:
-                self._jobs.remove(job)
-            async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
+            self._finish_job(job)
 
     async def _async_run_step(self, job: SequenceJob, step: SequenceStep) -> None:
         """Run one step; raises CancelledError when the job was cancelled."""

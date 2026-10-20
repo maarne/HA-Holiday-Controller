@@ -25,6 +25,7 @@ from .const import (
     DATA_AUDIO,
     DATA_COORDINATOR,
     DATA_ENGINE,
+    DATA_ENTITY_MANAGERS,
     DATA_TRIGGERS,
     DEFAULT_AUDIO_MAX_SIZE_MB,
     DEFAULT_FADE_STEP_INTERVAL,
@@ -34,6 +35,7 @@ from .const import (
 )
 from .coordinator import HolidayControllerCoordinator
 from .media_source import AudioFileView
+from .parsers import stored_routine_id
 from .services import async_setup_actions
 from .store import HolidayStore
 from .triggers import TriggerEngine
@@ -121,6 +123,14 @@ async def async_setup_entry(
         entry.options.get(CONF_FADE_STEP_INTERVAL, DEFAULT_FADE_STEP_INTERVAL)
     )
     engine = ActionEngine(hass, default_interval=default_interval)
+    await engine.statistics.async_load()
+    engine.statistics.retain(
+        {
+            routine_id
+            for item in (coordinator.data.get("stored") or {}).get("routines") or []
+            if (routine_id := stored_routine_id(item))
+        }
+    )
     engine.sound.master_volume = coordinator.master_volume
     engine.sound.enabled = coordinator.override_mode != "force_off"
     engine.sound.default_players = list(
@@ -141,8 +151,14 @@ async def async_setup_entry(
     hass.data[DOMAIN][DATA_AUDIO] = audio
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
-    # Phase 6: subscribe stored routine triggers directly (no automations needed)
-    # and keep them in sync with whatever the coordinator publishes.
+    await _async_register_panel(hass)
+
+    # Forward platform setup (sensor)
+    await hass.config_entries.async_forward_entry_setups(
+        entry, ["sensor", "select", "number", "binary_sensor", "calendar"]
+    )
+
+    # Calendar triggers need their entity to exist before listeners attach.
     triggers = TriggerEngine(hass)
     hass.data[DOMAIN][DATA_TRIGGERS] = triggers
     await triggers.async_apply(coordinator.data.get("routines", []))
@@ -154,13 +170,6 @@ async def async_setup_entry(
         )
 
     entry.async_on_unload(coordinator.async_add_listener(_apply_triggers))
-
-    await _async_register_panel(hass)
-
-    # Forward platform setup (sensor)
-    await hass.config_entries.async_forward_entry_setups(
-        entry, ["sensor", "select", "number", "binary_sensor"]
-    )
 
     return True
 
@@ -176,6 +185,9 @@ async def async_unload_entry(
     if triggers is not None:
         await triggers.async_shutdown()
 
+    for manager in data.pop(DATA_ENTITY_MANAGERS, []):
+        await manager.async_shutdown()
+
     # Cancel any running fades/sequences before tearing down.
     engine: ActionEngine | None = data.pop(DATA_ENGINE, None)
     if engine is not None:
@@ -190,7 +202,7 @@ async def async_unload_entry(
         await coordinator.async_shutdown()
 
     unload_ok = await hass.config_entries.async_unload_platforms(
-        entry, ["sensor", "select", "number", "binary_sensor"]
+        entry, ["sensor", "select", "number", "binary_sensor", "calendar"]
     )
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)

@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from ..const import DEFAULT_FADE_STEP_INTERVAL
 from ..cooldowns import RoutineCooldowns
+from ..statistics import RoutineStatistics
 from .fades import FadeEngine
 from .sequence import SequenceRunner
 from .sound import SoundPlayer
@@ -33,6 +34,7 @@ class ActionEngine:
         self.sequences = SequenceRunner(hass, self.fades, self.sound, sleep_fn=sleep_fn)
         self.managed_lights: set[str] = set()
         self.cooldowns = RoutineCooldowns()
+        self.statistics = RoutineStatistics(hass)
 
     async def async_force_off(self) -> None:
         """Cancel/settle controller work, then turn off its lights and players."""
@@ -65,4 +67,7 @@ class ActionEngine:
             await self.sound.async_stop_managed()
         finally:
             self.cooldowns.clear()
-            await self.fades.async_shutdown()
+            try:
+                await self.fades.async_shutdown()
+            finally:
+                await self.statistics.async_shutdown()

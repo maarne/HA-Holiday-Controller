@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
@@ -67,6 +67,7 @@ async def async_execute_routine(
     *,
     skip_conditions: bool = False,
     source: str = "service",
+    context: Context | None = None,
 ) -> SequenceJob | None:
     """Run a stored routine after evaluating its conditions.
 
@@ -85,14 +86,14 @@ async def async_execute_routine(
         raise ServiceValidationError(f"Unknown routine {routine_id!r} ({known})")
 
     if not skip_conditions:
-        context = ConditionContext(
+        condition_context = ConditionContext(
             hass=hass,
             now=dt_util.now(),
             holidays=data.get("holidays", []),
             occurrence=data.get("occurrence"),
             force_holiday=data.get("override_mode") == "force_on",
         )
-        if not evaluate(routine.conditions, context):
+        if not evaluate(routine.conditions, condition_context):
             _LOGGER.debug(
                 "Routine %r (%s) skipped: conditions not met", routine.id, source
             )
@@ -113,7 +114,10 @@ async def async_execute_routine(
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
 
-    job = engine.sequences.start(f"routine:{routine.id}", steps, policy=routine.policy)
+    run = engine.statistics.new_run(routine.id, routine.name, source, context)
+    job = engine.sequences.start(
+        f"routine:{routine.id}", steps, policy=routine.policy, routine_run=run
+    )
     if job is not None:
         # No await separates the check, admission and record: simultaneous HA
         # trigger/service callbacks cannot both pass the same cooldown gate.

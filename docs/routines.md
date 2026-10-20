@@ -92,6 +92,9 @@ entities:
 Running jobs are also cancelled automatically when the target light is changed by
 something else (external state change), so routines never fight your other automations.
 A per-routine `binary_sensor` reflects the immediate `busy` state.
+Native count/last-run sensors and correlated lifecycle events expose actual execution;
+see [Events and statistics](observability.md). New routine entities appear immediately,
+and successful deletion removes them along with that routine's statistics.
 
 ## Cooldown
 

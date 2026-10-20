@@ -204,6 +204,7 @@ async def _async_handle_run_routine(call: ServiceCall) -> None:
         str(call.data["routine_id"]),
         skip_conditions=bool(call.data.get("skip_conditions", False)),
         source="service",
+        context=call.context,
     )
 
 
@@ -254,6 +255,9 @@ async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
                 if routine
                 else 0.0,
                 "definition": dict(item) if isinstance(item, Mapping) else item,
+                "statistics": engine.statistics.snapshot(routine_id)
+                if routine_id
+                else {},
             }
         )
     return {

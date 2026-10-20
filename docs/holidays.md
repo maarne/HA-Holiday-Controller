@@ -132,4 +132,4 @@ No storage deletion or re-import is required. Data lives in
 `.storage/holiday_controller` and is retained when the integration is removed.
 
 See also: [Getting started](getting-started.md), [Routines](routines.md),
-[Fades and palettes](fades.md).
+[Fades and palettes](fades.md), [HA calendar](calendar.md).
