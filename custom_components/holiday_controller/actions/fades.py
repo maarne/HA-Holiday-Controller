@@ -113,7 +113,7 @@ def plan_frames(spec: FadeSpec, default_interval: float) -> list[FadeFrame]:
             FadeFrame(
                 brightness=brightness,
                 rgb_color=color,
-                interval=step_interval,
+                interval=step_interval if i < steps else 0.0,
                 turn_off=brightness == 0,
             )
         )
@@ -334,7 +334,8 @@ class FadeEngine:
             for frame in job.frames:
                 await self._async_send(job, frame)
                 job.frames_sent += 1
-                await self.sleep(frame.interval)
+                if frame.interval > 0:
+                    await self.sleep(frame.interval)
             if spec.hold > 0 and job.cancel_reason is None:
                 await self.sleep(spec.hold)
         except asyncio.CancelledError:
@@ -413,4 +414,5 @@ class FadeEngine:
                 targets,
                 brightness=frame.brightness,
                 rgb_color=frame.rgb_color,
+                transition=job.spec.transition or None,
             )

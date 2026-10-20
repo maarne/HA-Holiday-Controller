@@ -117,6 +117,13 @@ class SequenceRunner:
         """
         if policy not in OVERLAP_POLICIES:
             raise ValueError(f"Unknown overlap policy: {policy!r}")
+        from ..validation import validate_steps
+
+        # The standalone runner must use the same targets for conflict checks
+        # and dispatch as the service/runtime preflight paths.
+        steps = validate_steps(
+            steps, resolved=True, default_interval=self.fades.default_interval
+        )
         targets = _collect_targets(steps)
         conflicts = [
             job
@@ -307,7 +314,9 @@ class SequenceRunner:
 
 def _targets_from(params: dict[str, Any]) -> list[str]:
     """Extract the entity list from step params."""
-    targets = params.get("entity_id") or params.get("targets") or []
+    targets = (
+        params.get("entity_id") or params.get("targets") or params.get("players") or []
+    )
     if isinstance(targets, str):
         targets = [targets]
     return list(targets)

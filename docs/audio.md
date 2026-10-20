@@ -4,6 +4,16 @@ The integration keeps a small, validated library of sound effects for routines. 
 stored privately and played back through an authenticated media source, so there is no
 public `/local/` directory and no separate server.
 
+## Awaited playback outcomes
+
+With `await: true`, every selected player must report `playing`/`buffering` before
+the start grace expires, and all must later report a known non-playing state before
+the completion timeout. Missing, `unknown` or `unavailable` states never prove
+completion. A start or stop timeout fails the step/routine rather than advancing to
+later effects or incrementing successful-completion statistics. Non-awaited playback
+retains its existing start-and-return behavior. Grouped dispatch does not guarantee
+sample-accurate hardware synchronization or physical playback confirmation.
+
 ## Adding sounds
 
 1. **Holiday Controller → Audio → Upload audio**, or drag files onto the upload

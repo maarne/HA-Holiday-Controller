@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.holiday_controller.actions.sound import (
     SoundPlayer,
@@ -99,9 +100,9 @@ async def test_await_playback_times_out_when_never_starts(
     hass.states.async_set("media_player.a", "idle")
     player = SoundPlayer(hass, start_grace=0.05, stop_timeout=0.05)
 
-    job = await player.async_play(["media_player.a"], "thunder", await_playback=True)
-
-    assert job.finished is False
+    with pytest.raises(HomeAssistantError, match="start timed out"):
+        await player.async_play(["media_player.a"], "thunder", await_playback=True)
+    assert player.jobs == ()
 
 
 async def test_stop_and_set_volume_services(

@@ -7,6 +7,12 @@ routine. Fades are cancellable: re-triggering, an external change to the target 
 
 ## Fields
 
+Non-pulse frame timestamps span exactly the requested duration: the endpoint frame
+has no extra interval after it. An explicit `hold` is separate. Requested transitions
+are forwarded to both on and off commands. Device service latency can still extend
+wall-clock execution; this is a logical planner guarantee, not a hardware clock.
+Pulse half-frame timing and its safety floor remain unchanged.
+
 | Field | Default | Notes |
 |---|---|---|
 | `entity_id` | — | one id or a list (alias `targets`) |

@@ -52,7 +52,9 @@ def test_three_seconds_at_200ms_sends_16_frames() -> None:
     spec = FadeSpec(targets=["light.x"], duration=3.0, step_interval=0.2)
     frames = plan_frames(spec, 0.2)
     assert len(frames) == 16  # 15 steps + 1 final frame
-    assert all(frame.interval == pytest.approx(0.2) for frame in frames)
+    assert all(frame.interval == pytest.approx(0.2) for frame in frames[:-1])
+    assert frames[-1].interval == 0
+    assert sum(frame.interval for frame in frames) == pytest.approx(3)
 
 
 def test_step_interval_floor_is_enforced() -> None:

@@ -263,19 +263,16 @@ async def test_shutdown_cancels_sequences(
 async def test_bad_step_fails_sequence_gracefully(
     hass: HomeAssistant, light_calls: list
 ) -> None:
-    """A failing step marks the job failed instead of raising."""
+    """Invalid standalone steps fail preflight before preceding device effects."""
     runner = _runner(hass)
-    job = runner.start(
-        "bad",
-        steps_from_list(
-            [
-                {"fade": {"entity_id": ["light.x"], "duration": 1.0}},
-                {"play_sound": {"entity_id": [], "asset": "thunder"}},
-            ]
-        ),
-    )
-    assert job is not None
-    await job.task
-
-    assert job.status == "failed"
-    assert job.error is not None and "players" in job.error
+    with pytest.raises(ValueError, match="media_player"):
+        runner.start(
+            "bad",
+            steps_from_list(
+                [
+                    {"fade": {"entity_id": ["light.x"], "duration": 1.0}},
+                    {"play_sound": {"entity_id": [], "asset": "thunder"}},
+                ]
+            ),
+        )
+    assert not runner.jobs and not light_calls

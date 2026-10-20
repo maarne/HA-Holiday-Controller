@@ -220,11 +220,11 @@ class SoundPlayer:
                 job, PLAYING_STATES, self.start_grace
             )
             if not started:
-                _LOGGER.warning(
-                    "Playback did not start on %s within grace", job.players
+                raise HomeAssistantError(
+                    "Playback start timed out before all players started"
                 )
-                return
-            await self._async_wait_for_state(job, (), self.stop_timeout)
+            if not await self._async_wait_for_state(job, (), self.stop_timeout):
+                raise HomeAssistantError("Playback completion timed out")
             job.finished = True
             _LOGGER.debug("Playback finished on %s", job.players)
         except asyncio.CancelledError:
@@ -237,7 +237,7 @@ class SoundPlayer:
     async def _async_wait_for_state(
         self, job: SoundJob, states: tuple[str, ...], timeout: float
     ) -> bool:
-        """Wait until any player is (or is no longer) in one of states.
+        """Wait until all players are (or are no longer) in one of states.
 
         With empty `states`, wait until no player is playing anymore.
         Returns False on timeout.
@@ -262,16 +262,18 @@ class SoundPlayer:
             unsub()
 
     def _matches(self, players: list[str], states: tuple[str, ...]) -> bool:
-        """True if any player is in one of states (empty states = none playing)."""
+        """Unknown/unavailable never establishes playback start or completion."""
+        if not players:
+            return False
         for entity_id in players:
             state = self.hass.states.get(entity_id)
             current = state.state if state is not None else "unknown"
             if states:
-                if current in states:
-                    return True
-            elif current not in PLAYING_STATES and current != "unknown":
-                return True
-        return False
+                if current not in states:
+                    return False
+            elif current in (*PLAYING_STATES, "unknown", "unavailable"):
+                return False
+        return True
 
 
 @dataclass(slots=True)
