@@ -165,8 +165,11 @@ and keyboard shortcuts.
 
 Each saved routine also gets **run count**, **last run** and **busy** entities, without
 a restart. The count increases when execution actually starts; skipped/cooldown requests
-do not count. Counts/timestamps survive restarts. The editor shows a statistics snapshot;
-use **Refresh** after running. See [events and statistics](observability.md).
+do not count. Counts/timestamps survive restarts. The editor updates step progress,
+cooldown and terminal feedback live. For a device-free first test, choose the **Safe
+timeline demo** template. Other templates are unsaved/manual-only until you explicitly
+enable triggers and save. See [Timeline and templates](timeline.md) and
+[events and statistics](observability.md).
 
 ### Option B — YAML
 

@@ -60,7 +60,7 @@ function load({ dialogs = false } = {}) {
       get: name => registry.get(name),
       define: (name, ctor) => registry.set(name, ctor),
     },
-    window: { confirm: () => true, matchMedia: () => ({matches:false}),
+    window: { confirm: () => true, addEventListener: () => {}, removeEventListener: () => {}, matchMedia: () => ({matches:false}),
       requestAnimationFrame: callback => { const id=frames.size+1;frames.set(id,callback);return id; },
       cancelAnimationFrame: id => frames.delete(id) },
     setTimeout: () => 1,
@@ -75,7 +75,7 @@ function load({ dialogs = false } = {}) {
     "utf8",
   );
   vm.runInContext(source, context);
-  return { Panel: registry.get("holiday-panel"), window: context.window, objectURLs, frames };
+  return { Panel: registry.get("holiday-panel"), window: context.window, objectURLs, frames, document: context.document };
 }
 
 const RESPONSE = {
@@ -113,7 +113,7 @@ async function flush() {
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 async function setup(overrides = {}, options = {}) {
-  const { Panel, window, objectURLs, frames } = load(options);
+  const { Panel, window, objectURLs, frames, document } = load(options);
   const calls = [];
   const panel = new Panel();
   const hass = {
@@ -132,6 +132,7 @@ async function setup(overrides = {}, options = {}) {
       if (service === "update_audio") return { response: { asset: {id:data.asset_id,...data} } };
       if (service === "delete_holiday") return { response: { deleted: data.holiday_id } };
       if (service === "save_routine") return { response: { routine: data.routine } };
+      if (service === "request_routine") return { response: { accepted: true, status: "accepted", run_id: "qa-run" } };
       if (service === "delete_routine") return { response: { deleted: data.routine_id } };
       return { response: {} };
     },
@@ -140,7 +141,7 @@ async function setup(overrides = {}, options = {}) {
   panel.hass = hass;
   await flush();
   await panel._switchView("routines");
-  return { panel, calls, window, objectURLs, frames };
+  return { panel, calls, window, objectURLs, frames, document };
 }
 
 test("registers a discoverable panel web component", () => {
@@ -253,8 +254,9 @@ test("deleting asks for confirmation then calls delete_routine", async () => {
   assert.equal(panel._selected, null);
 });
 
-test("save & run also triggers run_routine", async () => {
+test("save & run uses the response-capable admission API", async () => {
   const { panel, calls } = await setup();
+  panel._selected = "motion";
   panel._draft = {
     id: "motion",
     name: "Motion",
@@ -265,10 +267,9 @@ test("save & run also triggers run_routine", async () => {
   };
   await panel._saveAndRun();
   await flush();
-  const run = calls.find(([service]) => service === "run_routine");
+  const run = calls.find(([service]) => service === "request_routine");
   assert.ok(run);
-  // run_routine does not support a response, so it must be requested without one.
-  assert.equal(run[2], false);
+  assert.equal(run[2], true);
 });
 
 test("holidays tab lists holidays and loads guided dates from imported strings", async () => {
@@ -497,7 +498,7 @@ test("routine statistics are readable snapshots and never become editable defini
   const summary = descendants(panel._editor).find(node => node.tagName === "p" && node.textContent.startsWith("Runs:"));
   assert.ok(summary.textContent.includes("Runs: 4"));
   assert.ok(summary.textContent.includes("Last status: done"));
-  assert.ok(summary.textContent.includes("Refresh to update"));
+  assert.ok(summary.textContent.includes("Live updates"));
   await panel._save();
   assert.equal(calls.find(([service]) => service === "save_routine")[1].routine.statistics, undefined);
 });
@@ -805,7 +806,7 @@ test("malformed raw list items stay repairable rather than crashing the builder"
   const { panel } = await setup();
   await panel._selectRoutine("motion");
   panel._draft.trigger = [null];
-  panel._draft.actions = [null];
+  panel._draft.actions = [null, JSON.parse('{"__proto__":{}}')];
   assert.doesNotThrow(() => panel._renderEditor());
   assert.ok(descendants(panel._editor).filter(node => node.tagName === "textarea").length >= 2);
 });
@@ -936,4 +937,144 @@ test("audio batches are bounded and empty default volumes cannot silently retain
   assert.match(panel._message.text,/at most 10/);assert.ok(!calls.some(([name])=>name==="upload_audio"));
   await panel._selectRoutine("boo");change(fieldInput(panel,"Default playback"),"");
   assert.equal(await panel._save(),null);assert.ok(!calls.some(([name])=>name==="update_audio"));
+});
+
+test("timeline cards are numbered, summarized, collapsible and deep-duplicated with undo", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._draft.actions=[{delay:2},{fade:{entity_id:"light.porch",duration:3,colors:["red","blue"]}}];panel._renderEditor();
+  assert.equal(panel._timelineCards.length,2);
+  assert.match(descendants(panel._timelineCards[0].card).map(n=>n.textContent).join(" "),/Step 1 · Delay/);
+  assert.equal(panel._timelineCards[0].summary.textContent,"Wait 2s");
+  const toggle=descendants(panel._timelineCards[0].card).find(n=>n.attributes["aria-label"]==="Toggle fields for step 1");
+  toggle.listeners.click();assert.equal(toggle.attributes["aria-expanded"],"false");
+  toggle.listeners.click();assert.equal(toggle.attributes["aria-expanded"],"true");
+  panel._duplicateStep(1);assert.equal(panel._draft.actions.length,3);
+  panel._draft.actions[2].fade.colors[0]="green";
+  assert.equal(panel._draft.actions[1].fade.colors[0],"red");
+  panel._edited();panel._historyStep(-1);panel._historyStep(-1);
+  assert.equal(panel._draft.actions.length,2);
+});
+
+function transfer() {
+  const values={};return {setData:(key,value)=>{values[key]=value;},getData:key=>values[key]||""};
+}
+
+test("drag/drop uses only a matching local drag and preserves the same ordered actions as buttons", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._draft.actions=[{delay:1},{delay:2},{delay:3}];panel._renderEditor();
+  const dataTransfer=transfer();let prevented=0;
+  const event={dataTransfer,preventDefault(){prevented++;}};
+  panel._startStepDrag(event,0);panel._dropStep(event,2);
+  assert.deepEqual(plain(panel._draft.actions),[{delay:2},{delay:3},{delay:1}]);
+  assert.equal(prevented,1);
+  panel._historyStep(-1);assert.deepEqual(plain(panel._draft.actions),[{delay:1},{delay:2},{delay:3}]);
+  panel._startStepDrag(event,0);
+  panel._dropStep({dataTransfer:transfer(),preventDefault(){}},2);
+  assert.equal(panel._draft.actions[0].delay,1);
+  panel._startStepDrag(event,0);panel._draft=panel._clone(panel._draft);panel._dropStep(event,2);
+  assert.equal(panel._draft.actions[0].delay,1);
+});
+
+test("invalid raw buffers block duplicate/drag without losing JSON or changing the saved draft", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  descendants(panel._editor).filter(n=>n.textContent==="Edit as JSON").at(-1).listeners.click();
+  const area=descendants(panel._raw.actions).find(n=>n.tagName==="textarea");area.value="{broken";area.listeners.input();
+  panel._duplicateStep(0);assert.equal(panel._draft.actions.length,1);
+  let blocked=false;panel._startStepDrag({dataTransfer:transfer(),preventDefault(){blocked=true;}},0);
+  assert.equal(blocked,true);assert.equal(panel._buffers.actions,"{broken");
+});
+
+test("live refresh updates progress and cooldown without replacing an in-progress editor or its history", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  change(fieldInput(panel,"Name"),"Unsaved name");
+  const input=fieldInput(panel,"Name");const history=panel._history.length;
+  panel._hass.callService=async()=>({response:{routines:[{...RESPONSE.routines[0],id:"MOTION",action_revision:"v1",cooldown_remaining:12.5,statistics:{run_count:2,last_status:"running"},jobs:[{run_id:"run-one",status:"running",step_index:0,step_kind:"turn_on",total_steps:1,completed_steps:0,step_elapsed:0.3,action_revision:"v1"}]}],overview:{}}});
+  await panel._refreshOverview();
+  assert.equal(fieldInput(panel,"Name"),input);assert.equal(panel._draft.name,"Unsaved name");assert.equal(panel._history.length,history);
+  assert.equal(panel._timelineCards[0].card.attributes["data-running"],"true");
+  assert.match(descendants(panel._liveBox).map(n=>n.textContent).join(" "),/13s remaining/);
+  assert.match(descendants(panel._liveBox).map(n=>n.textContent).join(" "),/Running step 1\/1/);
+});
+
+test("editing/reordering actions or an old run revision suppresses misleading timeline highlights", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._data.routines=[{...RESPONSE.routines[0],action_revision:"current",jobs:[{run_id:"old",status:"running",step_index:0,step_kind:"turn_on",total_steps:1,completed_steps:0,action_revision:"old"}]}];
+  panel._renderRoutineLive();assert.equal(panel._timelineCards[0].card.attributes["data-running"],"false");
+  assert.match(descendants(panel._liveBox).map(n=>n.textContent).join(" "),/different saved action snapshot/);
+  panel._data.routines[0].jobs[0].action_revision="current";
+  panel._draft.actions=[{delay:2}];panel._renderEditor();
+  assert.equal(panel._timelineCards[0].card.attributes["data-running"],"false");
+});
+
+test("queued progress is not running and terminal cancellations are reported without refresh", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._data.routines=[{...RESPONSE.routines[0],jobs:[{status:"pending",queued:true,run_id:"queued",step_index:null,total_steps:1,completed_steps:0}],statistics:{run_count:0,last_status:"cancelled",last_reason:"stop_service"}}];
+  panel._renderRoutineLive();
+  const content=descendants(panel._liveBox).map(n=>n.textContent).join(" ");
+  assert.match(content,/Queued — execution has not started/);assert.match(content,/Latest outcome: Cancelled · stop_service/);
+  assert.equal(panel._timelineCards[0].card.attributes["data-running"],"false");
+});
+
+test("live refresh is visibility-aware and late responses cannot update a disconnected panel", async () => {
+  const {panel,calls,document}=await setup();await panel._selectRoutine("motion");
+  document.hidden=true;const before=calls.length;await panel._refreshOverview();assert.equal(calls.length,before);document.hidden=false;
+  let resolve;panel._hass.callService=()=>new Promise(done=>{resolve=done;});
+  const pending=panel._refreshOverview();panel.disconnectedCallback();resolve({response:{routines:[],overview:{job_count:99}}});await pending;
+  assert.equal(panel._data.routines.length,1);assert.equal(panel._liveStopped,true);
+});
+
+test("admission feedback reports skipped cooldown rather than claiming a successful execution", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  const original=panel._hass.callService;panel._hass.callService=async(...args)=>args[1]==="request_routine"?{response:{accepted:false,status:"skipped",reason:"cooldown",cooldown_remaining:8.2}}:original(...args);
+  await panel._saveAndRun();assert.match(panel._message.text,/Skipped.*cooldown \(9s remaining\)/);assert.match(panel._message.text,/No new run/);
+});
+
+test("safe template demo creates an unsaved, trigger-free device-free draft and uses collision-free IDs", async () => {
+  const {panel,calls}=await setup();
+  panel._data.routines=[...panel._data.routines,{id:"safe_timeline_demo",valid:true}];
+  await panel._beginTemplate("demo");panel._createTemplateDraft();
+  assert.equal(panel._draft.id,"safe_timeline_demo_2");assert.deepEqual(plain(panel._draft.actions),[{delay:2},{delay:1}]);assert.deepEqual(plain(panel._draft.trigger),[]);
+  assert.equal(panel._selected,null);assert.equal(panel._dirty(),true);
+  assert.ok(!calls.some(([name])=>name.startsWith("save_")||name==="request_routine"||name==="run_routine"));
+});
+
+test("porch and ambience templates require explicit lights and keep automatic triggers off by default", async () => {
+  const {panel,calls}=await setup();await panel._beginTemplate("porch");
+  panel._createTemplateDraft();assert.equal(panel._draft,null);assert.match(panel._message.text,/highlighted setup/);
+  assert.equal(fieldInput(panel,"Target lights").selector.entity.multiple,true);
+  change(fieldInput(panel,"Target lights"),["light.porch"]);panel._createTemplateDraft();
+  assert.deepEqual(plain(panel._draft.trigger),[]);assert.deepEqual(plain(panel._draft.actions.at(-1)),{turn_off:{entity_id:["light.porch"]}});
+  await panel._beginTemplate("christmas");change(fieldInput(panel,"Target lights"),["light.porch"]);change(fieldInput(panel,"Enable automatic"),true);panel._createTemplateDraft();
+  assert.deepEqual(plain(panel._draft.trigger),[{platform:"sun",event:"sunset"}]);
+  assert.ok(!calls.some(([name])=>name==="save_routine"));
+});
+
+test("motion sound template requires a catalog sound and explicit speakers and only opts in to triggers", async () => {
+  const {panel}=await setup();await panel._beginTemplate("motion");
+  change(fieldInput(panel,"Motion sensor"),"binary_sensor.porch");change(fieldInput(panel,"Sound"),"boo");change(fieldInput(panel,"Explicit speakers"),["media_player.speaker"]);
+  change(fieldInput(panel,"Enable automatic"),true);change(fieldInput(panel,"Optional holiday"),"halloween");panel._createTemplateDraft();
+  assert.deepEqual(plain(panel._draft.trigger),[{platform:"state",entity_id:"binary_sensor.porch",to:"on"}]);
+  assert.deepEqual(plain(panel._draft.condition),[{holiday:"halloween"}]);
+  assert.equal(panel._draft.actions[0].play_sound.volume,0.25);assert.equal(panel._draft.cooldown,60);
+});
+
+test("template setup and dirty editors are never discarded silently and new saves use atomic create-only", async () => {
+  const {panel,calls,window}=await setup();await panel._selectRoutine("motion");change(fieldInput(panel,"Name"),"Keep edits");
+  window.confirm=()=>false;await panel._beginTemplate("demo");assert.equal(panel._draft.name,"Keep edits");assert.equal(panel._wizard,null);
+  window.confirm=()=>true;await panel._beginTemplate("demo");window.confirm=()=>false;await panel._switchView("audio");assert.equal(panel._view,"routines");assert.equal(panel._wizard.type,"demo");
+  panel._createTemplateDraft();await panel._save();const save=calls.find(([name])=>name==="save_routine");assert.equal(save[1].create_only,true);
+});
+
+test("new draft IDs cannot silently replace an existing known routine", async () => {
+  const {panel,calls}=await setup();await panel._newRoutine();
+  change(fieldInput(panel,"Name"),"Motion");change(fieldInput(panel,"ID"),"MOTION");
+  assert.equal(await panel._save(),null);assert.match(panel._message.text,/already exists/);assert.ok(!calls.some(([name])=>name==="save_routine"));
+});
+
+test("saving reveals a collapsed step with invalid required fields", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  change(fieldInput(panel,"Lights"),[]);
+  panel._timelineCards[0].collapse.listeners.click();assert.equal(panel._timelineCards[0].body.hidden,true);
+  assert.equal(await panel._save(),null);assert.equal(panel._timelineCards[0].body.hidden,false);
+  assert.equal(fieldInput(panel,"Lights").focused,true);
 });

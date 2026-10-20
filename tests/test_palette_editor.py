@@ -222,7 +222,16 @@ def test_overview_jobs_and_latest_activity_have_hard_bounds():
         last_update_success=True,
     )
     run = SimpleNamespace(routine_id="0", name="Routine 0", run_id="unique")
-    job = SimpleNamespace(routine_run=run, status="pending")
+    job = SimpleNamespace(
+        routine_run=run,
+        status="pending",
+        queued=True,
+        action_revision="revision",
+        step_index=None,
+        steps=[],
+        completed_steps=0,
+        step_started=None,
+    )
 
     def snapshot(routine_id):
         return {

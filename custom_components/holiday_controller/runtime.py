@@ -9,7 +9,7 @@ and default players, then hand the steps to the sequence runner.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -20,6 +20,7 @@ from .condition import ConditionContext, evaluate
 from .const import DATA_COORDINATOR, DATA_ENGINE, DOMAIN
 from .models import Routine
 from .palettes import prepare_steps
+from .progress import action_revision
 
 if TYPE_CHECKING:
     from .actions.sequence import SequenceJob
@@ -68,14 +69,20 @@ async def async_execute_routine(
     skip_conditions: bool = False,
     source: str = "service",
     context: Context | None = None,
+    admission: dict[str, Any] | None = None,
 ) -> SequenceJob | None:
     """Run a stored routine after evaluating its conditions.
 
     Returns the started job, or ``None`` when conditions/cooldown/overlap skip it.
     Raises ``ServiceValidationError`` for an unknown
     id or invalid step parameters, and when the controller is forced off.
+    An optional admission report also describes skips, including Force off,
+    without changing the legacy callers' return/exception contract.
     """
     engine = get_engine(hass)
+    if admission is not None and not engine.sound.enabled:
+        admission.update(accepted=False, status="skipped", reason="force_off")
+        return None
     ensure_enabled(engine)
     coordinator = get_coordinator(hass)
     data = coordinator.data or {}
@@ -97,6 +104,8 @@ async def async_execute_routine(
             _LOGGER.debug(
                 "Routine %r (%s) skipped: conditions not met", routine.id, source
             )
+            if admission is not None:
+                admission.update(accepted=False, status="skipped", reason="conditions")
             return None
 
     remaining = engine.cooldowns.remaining(routine.id, routine.cooldown)
@@ -107,6 +116,13 @@ async def async_execute_routine(
             source,
             remaining,
         )
+        if admission is not None:
+            admission.update(
+                accepted=False,
+                status="skipped",
+                reason="cooldown",
+                cooldown_remaining=remaining,
+            )
         return None
 
     try:
@@ -116,14 +132,26 @@ async def async_execute_routine(
 
     run = engine.statistics.new_run(routine.id, routine.name, source, context)
     job = engine.sequences.start(
-        f"routine:{routine.id}", steps, policy=routine.policy, routine_run=run
+        f"routine:{routine.id}",
+        steps,
+        policy=routine.policy,
+        routine_run=run,
+        action_revision=action_revision(routine.steps),
     )
     if job is not None:
         # No await separates the check, admission and record: simultaneous HA
         # trigger/service callbacks cannot both pass the same cooldown gate.
         engine.cooldowns.record(routine.id)
         engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
+        if admission is not None:
+            admission.update(
+                accepted=True,
+                status="queued" if job.queued else "accepted",
+                run_id=run.run_id,
+            )
     else:
+        if admission is not None:
+            admission.update(accepted=False, status="skipped", reason="overlap")
         _LOGGER.info(
             "Routine %r (%s) skipped: busy and policy is %r",
             routine.id,

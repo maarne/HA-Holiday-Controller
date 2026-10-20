@@ -170,16 +170,30 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Routine editing (Phase 6 visual editor backend)
     # ------------------------------------------------------------------
 
-    async def async_save_routine(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+    async def async_save_routine(
+        self, raw: Mapping[str, Any], *, create_only: bool = False
+    ) -> dict[str, Any]:
         """Persist one routine (replacing any same-id one) and republish."""
-        return await async_finish_transaction(self._async_save_routine(dict(raw)))
+        return await async_finish_transaction(
+            self._async_save_routine(dict(raw), create_only)
+        )
 
-    async def _async_save_routine(self, raw: Mapping[str, Any]) -> dict[str, Any]:
+    async def _async_save_routine(
+        self, raw: Mapping[str, Any], create_only: bool = False
+    ) -> dict[str, Any]:
         async with self._store_lock:
             if self._closing:
                 raise ValueError("Controller is unloading")
             canonical = canonical_routine(raw)
             stored = dict(await self.store.async_load() or {})
+            if create_only and any(
+                (stored_routine_id(item) or "").lower() == canonical["id"].lower()
+                for item in stored.get("routines") or []
+            ):
+                raise ValueError(
+                    "Routine ID already exists; choose a new ID "
+                    "or edit the existing routine"
+                )
             routines = [
                 item
                 for item in stored.get("routines") or []

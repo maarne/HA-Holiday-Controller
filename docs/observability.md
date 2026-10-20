@@ -28,8 +28,9 @@ Entities appear on live routine creation, and are removed on deletion. Renaming
 a routine keeps its existing entity IDs and history; changing its ID creates a
 different routine.
 
-The **Routines** editor shows a read-only count/last-run/status summary. Use
-**Refresh** for a fresh snapshot. Admin `list_routines` returns the same data in
+The **Routines** editor now refreshes count/last-run/status, cooldown and action progress
+live, without replacing unsaved edits. See [Timeline and templates](timeline.md).
+Admin `list_routines` returns aggregate data in
 each routine's `statistics` field, separately from the editable `definition`.
 
 ## Statistics fields
@@ -47,6 +48,7 @@ each routine's `statistics` field, separately from the editable `definition`.
 | `last_run_id` | ID of the most recently started execution |
 | `last_finished_run_id` | ID of the most recently finished job |
 | `last_error_type` | Exception class when the latest transition failed, otherwise null |
+| `last_reason` | Latest terminal cancellation reason, otherwise null; reset on a new start |
 
 These fields are also attributes on the statistics sensors. The native timestamp
 state is rendered at second precision by HA; event/API timestamps retain full

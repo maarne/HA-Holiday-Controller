@@ -47,6 +47,7 @@ from .parsers import (
     stored_routine_id,
 )
 from .preview import holiday_preview
+from .progress import action_revision, job_snapshot
 from .runtime import async_execute_routine, ensure_enabled, get_coordinator, get_engine
 from .triggers import normalize_triggers
 
@@ -132,7 +133,12 @@ RUN_SEQUENCE_SCHEMA = vol.Schema(
     }
 )
 
-SAVE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine"): dict})
+SAVE_ROUTINE_SCHEMA = vol.Schema(
+    {
+        vol.Required("routine"): dict,
+        vol.Optional("create_only", default=False): cv.boolean,
+    }
+)
 
 DELETE_ROUTINE_SCHEMA = vol.Schema({vol.Required("routine_id"): cv.string})
 
@@ -228,19 +234,32 @@ async def _async_handle_run_sequence(call: ServiceCall) -> None:
         engine.managed_lights.update(t for t in job.targets if t.startswith("light."))
 
 
+async def _async_handle_request_routine(call: ServiceCall) -> dict[str, Any]:
+    """UI admission feedback; existing void run_routine behavior stays unchanged."""
+    result: dict[str, Any] = {"routine_id": call.data["routine_id"]}
+    await async_execute_routine(
+        call.hass, call.data["routine_id"], context=call.context, admission=result
+    )
+    return result
+
+
 async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
     """Return stored routines (raw + parsed state) and editor reference data."""
     coordinator = get_coordinator(call.hass)
     engine = get_engine(call.hass)
     data = coordinator.data or {}
     parsed = {routine.id: routine for routine in data.get("routines", [])}
-    running = {
-        job.key for job in engine.sequences.jobs if job.status in ("pending", "running")
-    }
+    live_jobs = engine.sequences.jobs
+    running = {job.key for job in live_jobs if job.status in ("pending", "running")}
+    by_routine = {}
+    for job in live_jobs:
+        if job.routine_run is not None:
+            by_routine.setdefault(job.routine_run.routine_id.lower(), []).append(job)
     routines = []
     for item in (data.get("stored") or {}).get("routines") or []:
         routine_id = stored_routine_id(item)
         routine = parsed.get(routine_id) if routine_id else None
+        jobs = by_routine.get(routine_id.lower(), []) if routine_id else []
         name = routine.name if routine else None
         if name is None and isinstance(item, Mapping):
             name = item.get("name")
@@ -249,7 +268,11 @@ async def _async_handle_list_routines(call: ServiceCall) -> dict[str, Any]:
                 "id": routine_id or "",
                 "name": name or routine_id or "",
                 "valid": routine is not None,
-                "busy": bool(routine) and f"routine:{routine.id}" in running,
+                "busy": bool(routine)
+                and (bool(jobs) or f"routine:{routine.id}" in running),
+                "action_revision": action_revision(routine.steps) if routine else None,
+                "jobs": [job_snapshot(job) for job in jobs[:50]],
+                "job_count": len(jobs),
                 "cooldown": routine.cooldown if routine else 0.0,
                 "cooldown_remaining": engine.cooldowns.remaining(
                     routine.id, routine.cooldown
@@ -303,7 +326,12 @@ async def _async_handle_save_routine(call: ServiceCall) -> dict[str, Any]:
             await async_validate_trigger_config(call.hass, triggers)
     except Exception as err:  # noqa: BLE001 - surface any validation failure
         raise ServiceValidationError(f"Invalid routine: {err}") from err
-    saved = await coordinator.async_save_routine(canonical)
+    try:
+        saved = await coordinator.async_save_routine(
+            canonical, create_only=call.data["create_only"]
+        )
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
     return {"routine": saved}
 
 
@@ -492,6 +520,14 @@ def async_setup_actions(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
     # Holiday editing mirrors the routine trio (administrator only).
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "request_routine",
+        _async_handle_request_routine,
+        schema=vol.Schema({vol.Required("routine_id"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     async_register_admin_service(
         hass,
         DOMAIN,

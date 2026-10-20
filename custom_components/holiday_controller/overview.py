@@ -6,6 +6,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from .calendar import holiday_events
+from .progress import job_snapshot
 
 
 def overview_snapshot(coordinator, engine) -> dict[str, Any]:
@@ -42,14 +43,7 @@ def overview_snapshot(coordinator, engine) -> dict[str, Any]:
     jobs = []
     for job in engine.sequences.jobs:
         if job.routine_run is not None:
-            jobs.append(
-                {
-                    "routine_id": job.routine_run.routine_id,
-                    "name": job.routine_run.name,
-                    "status": job.status,
-                    "run_id": job.routine_run.run_id,
-                }
-            )
+            jobs.append(job_snapshot(job))
     return {
         "updated_at": dt_util.utcnow().isoformat(),
         "available": coordinator.last_update_success,

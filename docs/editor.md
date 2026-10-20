@@ -5,6 +5,8 @@ Open **Holiday Controller** in the Home Assistant sidebar as an administrator.
 **Audio** edit the same persistent definitions/catalogs used by
 the integration's service API. No separate server or frontend installation is needed.
 See [Overview and studio](studio.md) for the palette simulator and audio browser.
+The Routines editor now has a numbered draggable timeline, live step/cooldown feedback
+and safe guided starters. See [Timeline and templates](timeline.md).
 
 ## Home Assistant controls
 

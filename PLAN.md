@@ -215,6 +215,39 @@ Docs: `docs/calendar.md` and `docs/observability.md`. Keep elapsed cooldown sess
   verified by identical before/after hash; registry cleanup automatic; logs clean.
   Docs: `docs/studio.md`, linked from editor, setup, audio, fades and README.
 
+### Timeline, live feedback and onboarding (second feature list: 3, 7, 8)
+
+- **3 — Visual action timeline:** numbered cards/icons, friendly targets and honest
+  duration labels, native drag/drop from local handles with draft/token guards,
+  keyboard/touch up/down alternatives, deep duplicate, collapse/expand and undo.
+  Structural edits validate JSON first; validation expands offending collapsed fields.
+  Timeline view edits never mutate admitted jobs or send device commands.
+- **7 — Live execution:** actual per-job step index/kind, total/completed counters and
+  monotonic current-step elapsed; step-count progress, no guessed playback/device ETA.
+  New admin optional-response request_routine reports accepted/queued/skipped with
+  conditions/cooldown/overlap/Force-off reasons; legacy void run_routine unchanged.
+  list_routines returns action revisions, safe bounded job snapshots and true counts;
+  overview uses the same snapshots. No action arguments/media URLs in snapshots.
+  Persistent last_reason augments bounded statistics. Client refresh about1s while
+  Overview/Routines visible, hidden/disconnect pause,5s error backoff, generation
+  guards. Live refresh never replaces draft/JSON/focus/history. Highlights require
+  matching current saved actions and the job's pre-expansion definition revision.
+  Concurrent/queued jobs and truncated displays are explicit; skipped calls never
+  fabricate runs or extend cooldown. No new public per-step bus event/history store.
+- **8 — Guided starters:** quickstart checklist, empty-state gallery, explicit-device
+  porch/Christmas/motion-sound setup plus delay-only demo. Templates remain unsaved
+  drafts, automatic triggers off by default; opt-in triggers carry save-time warnings.
+  No inferred lights/speakers/sounds, no automatic uploads/holiday/palette creation,
+  no implicit Save/Run. Suggested routine IDs are collision-free case-insensitively;
+  create_only service option rejects concurrent ID collisions atomically. Existing
+  API save-or-replace callers keep their previous default. Dirty setup/discard guarded.
+- Complete: **527 Python tests /97.91% coverage**, **81 frontend tests**, lint/hassfest/
+  HACS green; all25 services translated. Live native drag/drop/undo, template defaults,
+  three delay-only executions, real step0→1→2→done polling, cooldown skip, revision
+  mismatch warnings and preserved dirty draft/native input passed. QA routine/entities/
+  registry removed and original definitions restored exactly. No real device effects.
+  Docs: `docs/timeline.md` plus editor/setup/routine/statistics/README updates.
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user

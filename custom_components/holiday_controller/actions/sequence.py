@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
@@ -68,6 +69,11 @@ class SequenceJob:
     fade_jobs: list[FadeJob] = field(default_factory=list)
     routine_run: RoutineRun | None = None
     finalized: bool = False
+    queued: bool = False
+    action_revision: str | None = None
+    step_index: int | None = None
+    completed_steps: int = 0
+    step_started: float | None = None
 
 
 class SequenceRunner:
@@ -99,6 +105,7 @@ class SequenceRunner:
         *,
         policy: str = "interrupt",
         routine_run: RoutineRun | None = None,
+        action_revision: str | None = None,
     ) -> SequenceJob | None:
         """Start a sequence honoring the overlap policy.
 
@@ -135,6 +142,8 @@ class SequenceRunner:
             policy=policy,
             targets=targets,
             routine_run=routine_run,
+            queued=policy == "queue" and bool(conflicts),
+            action_revision=action_revision,
         )
         self._jobs.append(job)
         async_dispatcher_send(self.hass, SIGNAL_ROUTINES_UPDATED)
@@ -217,8 +226,11 @@ class SequenceRunner:
             if job.routine_run is not None:
                 job.routine_run.started()
             _LOGGER.debug("Sequence %s running (%d steps)", job.key, len(job.steps))
-            for step in job.steps:
+            for index, step in enumerate(job.steps):
+                job.step_index = index
+                job.step_started = monotonic()
                 await self._async_run_step(job, step)
+                job.completed_steps = index + 1
             job.status = "done"
             _LOGGER.debug("Sequence %s done", job.key)
         except asyncio.CancelledError:

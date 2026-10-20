@@ -21,12 +21,15 @@ The integration now also exposes a read-only **HA calendar**, correlated routine
 The new **Overview**, **Palettes** and **Audio** tabs add a dashboard, visual palette
 designer/browser-only fade simulator, and searchable sound library with local previews
 and drag-and-drop uploads. See [Overview and studio](docs/studio.md).
+Routines now have a **visual action timeline**, **live step/cooldown feedback**, and
+**guided templates** with manual-only defaults, including a device-free demo.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — install → first holiday → first routine.
 - [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
 - [Sidebar editor](docs/editor.md) — HA-native controls, draft previews and safer editing.
+- [Timeline and templates](docs/timeline.md) — draggable steps, live feedback and safe starters.
 - [Overview and studio](docs/studio.md) — dashboard, palette designer/simulator and audio browser.
 - [HA calendar](docs/calendar.md) — all-day holiday dates, queries and native triggers.
 - [Events & statistics](docs/observability.md) — lifecycle events, sensors and persistence.
@@ -181,8 +184,9 @@ Tools, automations, scripts or the dashboard.
 | `set_override` | `mode` (`auto`, `force_on`, `force_off`) | `holiday_id` |
 | `set_master_volume` | `volume_level` (0–1 multiplier) | — |
 | `run_sequence` | `steps` (list) | `policy` |
+| `request_routine` | `routine_id` | — (admin only; response reports accepted/queued/skipped) |
 | `list_routines` | — | — (returns routines + holidays/palettes/audio/policies) |
-| `save_routine` | `routine` (mapping) | — (admin only; create or replace by `id`) |
+| `save_routine` | `routine` (mapping) | `create_only` (admin only; default false, new editor drafts use true) |
 | `delete_routine` | `routine_id` | — (admin only) |
 | `list_holidays` | — | — (admin only; returns holidays + palettes) |
 | `save_holiday` | `holiday` (mapping) | — (admin only; full replacement by `id`) |

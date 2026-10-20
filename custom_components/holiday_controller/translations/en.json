@@ -244,14 +244,15 @@
     },
     "list_routines": {
       "name": "List routines",
-      "description": "Returns routine definitions, run/cooldown statistics, overview status and holiday/palette/audio metadata for the visual editor. Administrator only.",
+      "description": "Returns routine definitions, safe live job progress, run/cooldown statistics, overview status and holiday/palette/audio metadata. Administrator only.",
       "fields": {}
     },
     "save_routine": {
       "name": "Save routine",
       "description": "Create or replace a routine by id, validating its triggers, conditions and actions. Trigger subscriptions update immediately. Administrator only.",
       "fields": {
-        "routine": {"name": "Routine", "description": "Full routine definition (id, name, trigger, condition, actions, policy, cooldown in seconds)."}
+        "routine": {"name": "Routine", "description": "Full routine definition (id, name, trigger, condition, actions, policy, cooldown in seconds)."},
+        "create_only": {"name": "Create only", "description": "Reject an existing case-insensitive ID atomically. Used for new editor/template drafts. Defaults to false for API compatibility."}
       }
     },
     "delete_routine": {
@@ -273,6 +274,7 @@
         "holiday": {"name": "Holiday", "description": "Full holiday definition (id, name, enabled, date, active_hours, weekdays, palette, scene)."}
       }
     },
+    "request_routine": {"name": "Request routine", "description": "Request execution with admission feedback: accepted, queued, or skipped with a reason. Conditions, cooldown and overrides still apply. Administrator only.", "fields": {"routine_id": {"name": "Routine ID", "description": "Stored routine ID to request. This can control real devices."}}},
     "list_palettes": {"name": "List palettes", "description": "List palette definitions and normalized RGB swatches. Administrator only.", "fields": {}},
     "save_palette": {"name": "Save palette", "description": "Create or replace a palette by its case-sensitive ID. Selecting default clears other defaults. Administrator only.", "fields": {"palette": {"name": "Palette", "description": "Full palette definition: id, name, colors (1–64), default."}}},
     "delete_palette": {"name": "Delete palette", "description": "Delete a palette without rewriting routine or holiday references. Administrator only.", "fields": {"palette_id": {"name": "Palette ID", "description": "Case-sensitive ID to remove."}}},

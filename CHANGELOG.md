@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Visual routine timeline** — numbered action cards, icons/target/duration summaries,
+  drag/drop plus keyboard/touch reorder controls, deep duplication and collapsible
+  fields. Structural edits preserve JSON and undo history; invalid collapsed steps
+  expand for validation.
+- **Live execution feedback** — actual step counters/indices, step-based progress,
+  queue state, cooldown countdowns and terminal/cancellation feedback without Refresh.
+  Live snapshots never overwrite editor drafts; revision checks prevent highlighting
+  edited steps as the executing snapshot. No guessed audio/device completion ETA.
+- **Safe guided starters** — quickstart checklist and porch/ambience/motion-sound/
+  device-free demo templates. Explicit device choices, unsaved drafts, automatic
+  triggers off by default, and atomic create-only new routine saves.
+- Admin `request_routine` returns admission status/reason without changing the existing
+  void `run_routine` contract. `list_routines` includes safe job snapshots/action
+  revisions; statistics include the latest cancellation reason.
 - **Overview dashboard** — effective holiday/window, next calendar event, live named
   routine jobs, bounded latest-per-routine activity, library counts and master controls.
 - **Palette studio** — persistent palette management with normalized swatches,

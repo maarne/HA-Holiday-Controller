@@ -213,6 +213,9 @@ list_routines:
 
 save_routine:
   fields:
+    create_only:
+      selector:
+        boolean:
     routine:
       required: true
       example: '{"id": "porch_scare", "name": "Porch Scare", "cooldown": 60, "trigger": [{"platform": "state", "entity_id": "binary_sensor.porch_motion", "to": "on"}], "condition": [{"holiday": "Halloween"}], "actions": [{"play_sound": {"asset": "thunder"}}]}'
@@ -243,6 +246,13 @@ delete_holiday:
     holiday_id:
       required: true
       example: halloween
+      selector:
+        text:
+
+request_routine:
+  fields:
+    routine_id:
+      required: true
       selector:
         text:
 

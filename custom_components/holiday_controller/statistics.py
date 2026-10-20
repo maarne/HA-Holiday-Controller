@@ -22,7 +22,13 @@ from .const import (
 
 COUNTERS = ("run_count", "completed_count", "cancelled_count", "failed_count")
 TIMESTAMPS = ("last_run", "last_finished")
-TEXT_FIELDS = ("last_source", "last_run_id", "last_finished_run_id", "last_error_type")
+TEXT_FIELDS = (
+    "last_source",
+    "last_run_id",
+    "last_finished_run_id",
+    "last_error_type",
+    "last_reason",
+)
 STATUSES = ("running", "done", "cancelled", "failed", "interrupted")
 
 
@@ -205,6 +211,7 @@ class RoutineRun:
                 last_source=self.source,
                 last_status="running",
                 last_error_type=None,
+                last_reason=None,
             )
             self.tracker._changed(self.key)
         self._event(EVENT_ROUTINE_STARTED, "running")
@@ -234,6 +241,7 @@ class RoutineRun:
                 last_finished_run_id=self.run_id,
                 last_status=status,
                 last_error_type=error_type,
+                last_reason=reason,
             )
             self.tracker._changed(self.key)
         if status == "failed":

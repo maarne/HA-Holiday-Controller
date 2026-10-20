@@ -164,6 +164,13 @@ const DATE_FIELDS = {
   span: [number("from_month", "Start month", { min: 1, max: 12 }), number("from_day", "Start day", { min: 1, max: 31 }), number("to_month", "End month", { min: 1, max: 12 }), number("to_day", "End day", { min: 1, max: 31 })],
   relative: [number("month", "Base month", { min: 1, max: 12 }), number("day", "Base day", { min: 1, max: 31 }), number("offset_days", "Offset (days)", { min: -366, max: 366 })],
 };
+const ROUTINE_TEMPLATES = {
+  porch: { name: "Porch scare", icon: "mdi:halloween", description: "Fade selected lights through orange/purple, optionally play a chosen sound, wait, then turn those lights off." },
+  christmas: { name: "Christmas ambience", icon: "mdi:pine-tree", description: "Cycle selected lights through red, gold and green. Leaves lights on; optional sunset trigger." },
+  motion: { name: "Motion-triggered sound", icon: "mdi:motion-sensor", description: "A selected motion sensor and sound, explicit speakers, low playback volume and a cooldown." },
+  demo: { name: "Safe timeline demo", icon: "mdi:timer-outline", description: "Two delays only (3 seconds total). No devices, sounds or automatic triggers. Try live progress safely." },
+};
+const STEP_ICONS = { delay:"mdi:timer-outline", fade:"mdi:palette", turn_on:"mdi:lightbulb-on", turn_off:"mdi:lightbulb-off", play_sound:"mdi:volume-high", stop_sound:"mdi:volume-off" };
 
 class HolidayPanel extends HTMLElement {
   constructor() {
@@ -193,12 +200,21 @@ class HolidayPanel extends HTMLElement {
     this._pending = false;
     this._fields = [];
     this._previewGeneration = 0;
+    this._liveGeneration = 0;
+    this._liveStopped = false;
+    this._collapsedActions = new Set();
+    this._timelineCards = [];
+    this._wizard = null;
     this._beforeUnload = event => {
       if (this._dirty()) { event.preventDefault(); event.returnValue = ""; }
     };
   }
 
-  connectedCallback() { window.addEventListener("beforeunload", this._beforeUnload); }
+  connectedCallback() {
+    window.addEventListener("beforeunload", this._beforeUnload);
+    this._liveStopped = false;
+    if (this._built) this._scheduleLive();
+  }
 
   disconnectedCallback() {
     window.removeEventListener("beforeunload", this._beforeUnload);
@@ -208,6 +224,9 @@ class HolidayPanel extends HTMLElement {
     this._stopSimulation();
     this._stopAudio();
     clearTimeout(this._overviewTimer);
+    clearTimeout(this._liveTimer);
+    this._liveStopped = true;
+    this._liveGeneration++;
   }
 
   set hass(hass) {
@@ -215,12 +234,12 @@ class HolidayPanel extends HTMLElement {
     if (!this._built && hass) this._build();
     // Keep friendly names, availability and localized selector labels current.
     for (const selector of this.shadowRoot.querySelectorAll?.("ha-selector") || []) selector.hass = hass;
-    if (this._view === "overview") {
+    if (!this._liveStopped && ["overview", "routines"].includes(this._view)) {
       const key = Object.entries(hass?.states || {}).filter(([id, state]) => state.attributes?.domain === DOMAIN || id.includes("holiday_automation_controller") || state.attributes?.routine_id).map(([id, state]) => `${id}:${state.last_updated}`).join("|");
       if (key !== this._overviewKey) {
         this._overviewKey = key;
         clearTimeout(this._overviewTimer);
-        this._overviewTimer = setTimeout(() => this._refreshOverview(), 300);
+        this._overviewTimer = setTimeout(() => this._refreshOverview(), 200);
       }
     }
   }
@@ -305,6 +324,20 @@ class HolidayPanel extends HTMLElement {
       .audio-card { padding:12px 0; border-bottom:1px solid var(--divider-color); overflow-wrap:anywhere; }
       .drop-zone { padding:14px; margin:10px 0; border:2px dashed var(--divider-color); border-radius:12px; }
       .drop-zone:focus-visible { outline:2px solid var(--primary-color); }
+      .timeline { list-style:none; padding:0 0 0 18px; border-left:2px solid var(--divider-color); }
+      .timeline-card { position:relative; }
+      .timeline-card::before { content:""; position:absolute; width:10px; height:10px; border-radius:50%; background:var(--primary-color); left:-25px; top:20px; }
+      .step-title { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+      .step-title strong { flex:1; }
+      .step-summary { color:var(--secondary-text-color); font-size:.85rem; overflow-wrap:anywhere; }
+      .timeline-card[data-running="true"] { border:2px solid var(--primary-color); }
+      .timeline-card[data-completed="true"] { background:color-mix(in srgb,var(--success-color,#4caf50) 10%,transparent); }
+      .live-run { padding:12px; border:1px solid var(--divider-color); border-radius:10px; margin:8px 0; }
+      progress { width:100%; height:14px; accent-color:var(--primary-color); }
+      .template-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+      .template { border:1px solid var(--divider-color); border-radius:12px; padding:14px; }
+      .template h3 { margin:8px 0; }
+      .notice { border-left:3px solid var(--warning-color,#e6a000); padding:10px; margin:12px 0; }
     `;
     const wrap = el("div", undefined, "wrap");
     this._title = el("h1", "Holiday Controller");
@@ -340,6 +373,7 @@ class HolidayPanel extends HTMLElement {
     refresh.addEventListener("click", async () => {
       if (await this._mayDiscard("Refresh and discard unsaved changes?")) {
         this._draft = null;
+        this._wizard = null;
         this._holidayRawArea = null;
         await this._reload();
       }
@@ -404,7 +438,7 @@ class HolidayPanel extends HTMLElement {
         policies: result?.policies || ["interrupt", "skip", "queue"],
         overview: result?.overview || {}, audio_max_bytes: result?.audio_max_bytes || 20 * 1024 * 1024,
       };
-      if (this._selected && !this._entries().some((r) => r.id === this._selected)) {
+      if (this._selected && !this._entries().some((r) => this._sameEntryId(r.id, this._selected))) {
         this._selected = null;
         this._draft = null;
       }
@@ -416,14 +450,22 @@ class HolidayPanel extends HTMLElement {
       this._renderList();
       this._renderEditor();
       this._setPending(this._pending);
+      this._scheduleLive();
     }
   }
 
   _applySelected() {
-    const entry = this._entries().find((r) => r.id === this._selected);
+    const entry = this._entries().find((r) => this._sameEntryId(r.id, this._selected));
     if (entry) this._draft = this._view === "audio" ? this._clone(entry) : this._view === "holidays"
       ? this._holidayDefinition(entry.definition) : this._clone(entry.definition);
+    if (entry) this._selected = entry.id;
+    else { this._draft = null; this._selected = null; }
     if (entry && this._draft && typeof this._draft === "object" && !Array.isArray(this._draft)) this._draft.id = entry.id;
+    if (this._view === "routines" && this._draft && typeof this._draft === "object" && !Array.isArray(this._draft)) {
+      for (const [key, alias] of [["trigger", "triggers"], ["condition", "conditions"], ["actions", "steps"]]) {
+        if (!(key in this._draft)) this._draft[key] = this._clone(this._draft[alias] || []);
+      }
+    }
     this._holidayRawArea = null;
     this._paletteMode = null;
     this._resetHistory(true);
@@ -433,15 +475,22 @@ class HolidayPanel extends HTMLElement {
     return this._view === "palettes" ? this._paletteEntries : this._view === "audio" ? this._data.audio : this._view === "holidays" ? this._holidayEntries : this._data.routines;
   }
 
+  _sameEntryId(left, right) {
+    return this._view === "palettes" ? left === right : String(left ?? "").toLowerCase() === String(right ?? "").toLowerCase();
+  }
+
   async _switchView(view) {
     if (view === this._view) return;
     if (this._pending || this._loading) return;
     if (this._dirty() && !await this._confirm("Unsaved changes", "Switch editor and discard unsaved changes?")) return;
     this._stopAudio();
     this._stopSimulation();
+    clearTimeout(this._liveTimer);
+    this._liveGeneration++;
     this._view = view;
     this._selected = null;
     this._draft = null;
+    this._wizard = null;
     this._raw = {};
     this._holidayRawArea = null;
     this._resetHistory(true);
@@ -455,11 +504,13 @@ class HolidayPanel extends HTMLElement {
     this._renderList();
     this._renderEditor();
     if (view === "overview") this._refreshOverview();
+    this._scheduleLive();
   }
 
   async _newHoliday() {
     if (this._pending || this._loading || (this._dirty() && !await this._confirm("Unsaved changes", "Create a new holiday and discard unsaved changes?"))) return;
     this._setMessage(null);
+    this._wizard = null;
     this._selected = null;
     this._holidayRawArea = null;
     this._paletteMode = null;
@@ -472,6 +523,7 @@ class HolidayPanel extends HTMLElement {
   async _newRoutine() {
     if (this._pending || this._loading || (this._dirty() && !await this._confirm("Unsaved changes", "Create a new routine and discard unsaved changes?"))) return;
     this._selected = null;
+    this._wizard = null;
     this._raw = {};
     this._draft = { id: "", name: "", trigger: [], condition: [], actions: [], policy: "interrupt", cooldown: 0 };
     this._resetHistory(false);
@@ -482,6 +534,7 @@ class HolidayPanel extends HTMLElement {
   async _selectRoutine(id, force = false) {
     if (this._pending || this._loading || (!force && this._dirty() && !await this._confirm("Unsaved changes", "Select another item and discard unsaved changes?"))) return;
     this._setMessage(null);
+    this._wizard = null;
     this._selected = id;
     this._raw = {};
     this._applySelected();
@@ -509,6 +562,7 @@ class HolidayPanel extends HTMLElement {
   _resetHistory(saved) {
     this._buffers = {};
     this._rawModes = new Set();
+    this._collapsedActions.clear();
     this._history = [this._snapshot()];
     this._historyIndex = 0;
     this._baseline = saved ? this._snapshot() : null;
@@ -516,7 +570,7 @@ class HolidayPanel extends HTMLElement {
     clearTimeout(this._previewTimer);
   }
 
-  _dirty() { return this._draft !== null && this._snapshot() !== this._baseline; }
+  _dirty() { return Boolean(this._wizard) || (this._draft !== null && this._snapshot() !== this._baseline); }
 
   _edited() {
     if (this._draft === null) return;
@@ -528,6 +582,7 @@ class HolidayPanel extends HTMLElement {
       this._historyIndex = this._history.length - 1;
     }
     this._updateEditState();
+    if (this._view === "routines") this._renderRoutineLive();
     if (this._view === "holidays") this._schedulePreview();
     if (this._view === "palettes") this._schedulePalettePreview();
   }
@@ -550,6 +605,7 @@ class HolidayPanel extends HTMLElement {
     this._draft = state.draft;
     this._buffers = state.buffers;
     this._paletteMode = null;
+    this._collapsedActions.clear();
     for (const key of Object.keys(this._buffers)) this._rawModes.add(key);
     this._setMessage(null);
     this._renderEditor();
@@ -613,6 +669,7 @@ class HolidayPanel extends HTMLElement {
   _renderList() {
     if (!this._list) return;
     this._list.replaceChildren();
+    this._routineListButtons = new Map();
     this._audioTools.hidden = this._view !== "audio";
     if (this._view === "audio") return this._renderAudioList();
     if (!this._entries().length) {
@@ -628,8 +685,10 @@ class HolidayPanel extends HTMLElement {
       button.appearance = routine.id === this._selected ? "accent" : "plain";
       button.addEventListener("click", () => this._selectRoutine(routine.id));
       this._list.append(button);
+      if (this._view === "routines") this._routineListButtons.set(String(routine.id).toLowerCase(), button);
       if (this._view === "palettes") this._list.append(this._swatches(routine.rgb_colors || []));
     }
+    this._updateRoutineList();
   }
 
   _renderEditor() {
@@ -637,6 +696,8 @@ class HolidayPanel extends HTMLElement {
     this._edited();
     this._fields = [];
     this._raw = {};
+    this._timelineCards = [];
+    this._liveBox = null;
     this._editor.replaceChildren();
     this._stopSimulation();
     this._overview.hidden = this._view !== "overview";
@@ -646,8 +707,9 @@ class HolidayPanel extends HTMLElement {
     if (this._view === "palettes") return this._renderPaletteEditor();
     if (this._view === "audio") return this._renderAudioEditor();
     if (this._view === "holidays") return this._renderHolidayEditor();
+    if (this._wizard) return this._renderTemplateWizard();
     if (!this._draft) {
-      this._editor.append(el("div", "Select a routine to edit, or create a new one.", "empty"));
+      this._editor.append(el("h2", "Build a routine"), el("p", "Choose a template, review the unsaved draft, then Save. No template runs or saves itself.", "muted"), this._templateGallery());
       return;
     }
     const draft = this._draft;
@@ -656,8 +718,9 @@ class HolidayPanel extends HTMLElement {
     head.append(this._field(text("id", "ID", { disabled: Boolean(this._selected), hint: "Auto from name. Existing IDs stay stable to preserve references and statistics." }), draft, value => { draft.id = value; }));
     head.append(this._field(select("policy", "If a routine is already running", this._data.policies.map(value => ({ value, label: POLICY_LABELS[value] || value }))), { policy: draft.policy || "interrupt" }, value => { draft.policy = value; }));
     this._editor.append(head);
-    const statistics = this._data.routines.find(routine => routine.id === this._selected)?.statistics || {};
-    this._editor.append(el("p", `Runs: ${statistics.run_count || 0} · Last run: ${statistics.last_run || "Never"} · Last status: ${statistics.last_status || "—"}. Refresh to update.`, "muted"));
+    this._liveBox = el("section", undefined, "preview");
+    this._liveBox.setAttribute("aria-label", "Live routine status");
+    this._editor.append(this._liveBox);
     this._editor.append(this._field(number("cooldown", "Cooldown (seconds)", {
       min: 0, max: 86400, step: "any",
       hint: "0 disables. Minimum interval between accepted manual/triggered runs (including queued jobs). Skipped attempts do not extend it; reload/restart resets elapsed cooldown.",
@@ -668,6 +731,7 @@ class HolidayPanel extends HTMLElement {
     this._editor.append(this._section("trigger", "Triggers", "state", (config) => config?.platform));
     this._editor.append(this._section("condition", "Conditions (all must match)", "holiday", this._conditionKind));
     this._editor.append(this._section("actions", "Actions (run in order)", "turn_on", (config) => Object.keys(config || {})[0]));
+    this._editor.append(el("p", "Save attaches configured automatic triggers immediately. Save & run now can control real devices; it is not a simulation.", "notice"));
 
     const toolbar = el("div", undefined, "toolbar");
     const save = el("button", "Save", "primary");
@@ -686,21 +750,28 @@ class HolidayPanel extends HTMLElement {
     remove.addEventListener("click", () => this._delete());
     toolbar.append(save, test, reload, spacer, remove);
     this._editor.append(toolbar);
+    this._renderRoutineLive();
   }
 
   _section(key, title, defaultType, kindOf) {
     const container = el("div");
     container.append(el("h2", title));
-    const cards = el("div");
+    const cards = el(key === "actions" ? "ol" : "div", undefined, key === "actions" ? "timeline" : "");
+    if (key === "actions") cards.setAttribute("aria-label", "Routine action timeline");
     const items = Array.isArray(this._draft[key]) ? this._draft[key] : [];
     const firstField = this._fields.length;
-    items.forEach((item, index) => cards.append(this._card(key, item, index, kindOf)));
+    items.forEach((item, index) => {
+      const first = this._fields.length;
+      cards.append(this._card(key, item, index, kindOf));
+      if (key === "actions") for (const record of this._fields.slice(first)) record.stepIndex = index;
+    });
     for (const record of this._fields.slice(firstField)) record.section = key;
     container.append(cards);
     const add = el("button", `＋ Add ${title.split(" ")[0].toLowerCase()}`);
     add.type = "button";
     add.addEventListener("click", () => {
       if (!this._commitBuffers()) return;
+      this._collapsedActions.clear();
       this._draft[key] = (this._draft[key] || []).concat([this._blank(key, defaultType)]);
       this._renderEditor();
     });
@@ -721,13 +792,16 @@ class HolidayPanel extends HTMLElement {
   }
 
   _card(section, item, index, kindOf) {
-    const card = el("div", undefined, "item");
+    const action = section === "actions";
+    const card = el(action ? "li" : "div", undefined, action ? "item timeline-card" : "item");
+    const body = el("div");
     const head = el("div", undefined, "item-head");
     const options = this._typeOptions(section);
     const current = kindOf(item);
     const type = options.some(([v]) => v === current) ? current : "__raw__";
     const typeField = this._field(select("type", "Step type", options.map(([value, label]) => ({ value, label }))), { type }, value => {
       if (!this._commitBuffers()) return false;
+      this._collapsedActions.clear();
       delete this._buffers[`${section}.${index}`];
       this._rawModes.delete(`${section}.${index}`);
       this._draft[section][index] = this._blank(section, value === "__raw__" ? "" : value);
@@ -736,27 +810,62 @@ class HolidayPanel extends HTMLElement {
     const up = el("button", "↑");
     up.type = "button";
     up.disabled = index === 0;
+    up.setAttribute("aria-label", `Move ${action ? "step" : section} ${index + 1} up`);
     up.addEventListener("click", () => this._move(section, index, -1));
     const down = el("button", "↓");
     down.type = "button";
     down.disabled = index === this._draft[section].length - 1;
+    down.setAttribute("aria-label", `Move ${action ? "step" : section} ${index + 1} down`);
     down.addEventListener("click", () => this._move(section, index, 1));
     const del = el("button", "✕");
     del.type = "button";
     del.addEventListener("click", () => {
       if (!this._commitBuffers()) return;
+      this._collapsedActions.clear();
       this._draft[section].splice(index, 1);
       this._renderEditor();
     });
+    del.setAttribute("aria-label", `Remove ${action ? "step" : section} ${index + 1}`);
+    if (action) {
+      const title = el("div", undefined, "step-title");
+      const icon = el("ha-icon"); icon.icon = type === "__raw__" ? "mdi:code-json" : STEP_ICONS[current] || "mdi:code-json";
+      const marker = el("span", undefined, "badge");
+      title.append(icon, el("strong", `Step ${index + 1} · ${ACTION_SPECS[current]?.label || "Advanced action"}`), marker);
+      const summary = el("p", this._stepSummary(item), "step-summary");
+      const collapse = el("button", this._collapsedActions.has(index) ? "Expand" : "Collapse");
+      body.hidden = this._collapsedActions.has(index);
+      collapse.setAttribute("aria-expanded", String(!body.hidden));
+      collapse.setAttribute("aria-label", `Toggle fields for step ${index + 1}`);
+      collapse.addEventListener("click", () => {
+        body.hidden = !body.hidden;
+        if (body.hidden) this._collapsedActions.add(index); else this._collapsedActions.delete(index);
+        collapse.textContent = body.hidden ? "Expand" : "Collapse";
+        collapse.setAttribute("aria-expanded", String(!body.hidden));
+      });
+      const duplicate = el("button", "Duplicate");
+      duplicate.setAttribute("aria-label", `Duplicate step ${index + 1}`);
+      duplicate.addEventListener("click", () => this._duplicateStep(index));
+      const handle = el("button", "↕ Drag");
+      handle.draggable = true;
+      handle.setAttribute("aria-label", `Drag step ${index + 1}; up/down buttons also reorder`);
+      handle.addEventListener("dragstart", event => this._startStepDrag(event, index));
+      handle.addEventListener("dragend", () => { this._stepDrag = null; });
+      card.addEventListener("dragover", event => { if (this._stepDrag) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } });
+      card.addEventListener("drop", event => this._dropStep(event, index));
+      head.append(handle, collapse, duplicate);
+      card.append(title, summary);
+      this._timelineCards.push({ card, marker, summary, index, body, collapse });
+    }
     head.append(typeField, up, down, del);
     card.append(head);
+    card.append(body);
 
     if (type === "__raw__") {
       const area = el("textarea");
       this._bindJSON(area, `${section}.${index}`, item, parsed => {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected an object");
       });
-      card.append(el("p", "Advanced condition / trigger — edit the raw mapping.", "hint"), area, area._jsonError);
+      body.append(el("p", "Advanced item — edit the raw mapping.", "hint"), area, area._jsonError);
       return card;
     }
 
@@ -764,7 +873,7 @@ class HolidayPanel extends HTMLElement {
       const values = this._readCondition(item);
       const spec = CONDITION_SPECS[type];
       for (const field of spec.fields) {
-        card.append(this._field(field, values, (value) => {
+        body.append(this._field(field, values, (value) => {
           values[field.key] = value;
           this._draft[section][index] = this._writeCondition(type, values);
         }));
@@ -779,7 +888,7 @@ class HolidayPanel extends HTMLElement {
       params = { value: params };
     }
     for (const field of spec.fields) {
-      card.append(this._field({ ...field, bufferKey: `${section}.${index}.${field.key}` }, params, (value) => {
+      body.append(this._field({ ...field, bufferKey: `${section}.${index}.${field.key}` }, params, (value) => {
         if (isEmpty(value)) delete params[field.key];
         else params[field.key] = value;
         this._draft[section][index] = section === "trigger" ? params : { [type]: params };
@@ -804,32 +913,290 @@ class HolidayPanel extends HTMLElement {
     if (!this._commitBuffers()) return;
     const list = this._draft[section];
     const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    this._collapsedActions.clear();
     [list[index], list[target]] = [list[target], list[index]];
     this._renderEditor();
+  }
+
+  _stableJSON(value) {
+    if (Array.isArray(value)) return `[${value.map(item => this._stableJSON(item)).join(",")}]`;
+    if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${this._stableJSON(value[key])}`).join(",")}}`;
+    return JSON.stringify(value);
+  }
+
+  _stepSummary(item) {
+    if (!item || typeof item !== "object") return "Advanced action · edit JSON to repair";
+    const kind = Object.keys(item)[0];
+    const raw = item[kind];
+    const params = raw && typeof raw === "object" ? raw : { value: raw };
+    const seconds = value => Number.isFinite(Number(value)) && Number(value) >= 0 ? `${Number(value)}s` : "duration required";
+    const targets = params.entity_id || params.players || params.targets || [];
+    const names = (Array.isArray(targets) ? targets : [targets]).map(id => this._hass?.states?.[id]?.attributes?.friendly_name || id).join(", ");
+    if (kind === "delay") return `Wait ${seconds(params.value ?? 0)}`;
+    if (kind === "fade") return `${names || "Choose lights"} · ${params.mode || "fade_in"} · ${seconds(params.duration ?? 3)}${params.hold ? ` + ${seconds(params.hold)} hold` : ""}`;
+    if (kind === "play_sound") {
+      const asset = this._data.audio.find(asset => asset.id === params.asset);
+      return `${names || "Configured default players"} · ${asset?.name || (String(params.asset || "").includes("://") ? "External media" : "Choose sound")} · ${params.await ? "Wait for playback (duration unknown)" : "Start playback, not awaited"}`;
+    }
+    if (kind === "turn_on" || kind === "turn_off") return `${names || "Choose lights"} · Device call${params.transition ? ` · ${seconds(params.transition)} device transition (not an explicit wait)` : ""}`;
+    if (kind === "stop_sound") return `${names || "Choose players"} · Stop playback`;
+    return "Advanced action · preserved as JSON";
+  }
+
+  _duplicateStep(index) {
+    if (this._pending || !this._commitBuffers()) return;
+    const actions = this._draft.actions;
+    if (!Array.isArray(actions) || !Number.isInteger(index) || index < 0 || index >= actions.length) return;
+    actions.splice(index + 1, 0, this._clone(actions[index]));
+    this._collapsedActions.clear();
+    this._renderEditor();
+  }
+
+  _startStepDrag(event, index) {
+    if (this._pending || this._view !== "routines") return event.preventDefault();
+    try {
+      const actions = this._payload(false).actions;
+      this._stepDrag = { index, owner: this._draft, token: `hc-step-${Date.now()}-${Math.random()}`, actions: this._stableJSON(actions) };
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("application/x-holiday-controller-step", this._stepDrag.token);
+    } catch (error) {
+      event.preventDefault();
+      this._setMessage("Fix JSON before reordering steps.", true);
+    }
+  }
+
+  _dropStep(event, target) {
+    event.preventDefault();
+    const drag = this._stepDrag;
+    this._stepDrag = null;
+    if (!drag || drag.owner !== this._draft || this._pending || this._view !== "routines" || event.dataTransfer.getData("application/x-holiday-controller-step") !== drag.token) return;
+    try { if (drag.actions !== this._stableJSON(this._payload(false).actions)) return; }
+    catch (error) { return; }
+    if (!this._commitBuffers()) return;
+    const actions = this._draft.actions;
+    if (!Array.isArray(actions) || !Number.isInteger(target) || target < 0 || target >= actions.length || drag.index < 0 || drag.index >= actions.length) return;
+    actions.splice(target, 0, actions.splice(drag.index, 1)[0]);
+    this._collapsedActions.clear();
+    this._renderEditor();
+  }
+
+  _updateRoutineList() {
+    if (this._view !== "routines") return;
+    for (const routine of this._data.routines) {
+      const button = this._routineListButtons?.get(String(routine.id).toLowerCase());
+      if (!button) continue;
+      const jobs = routine.jobs || [];
+      const running = jobs.filter(job => job.status === "running").length;
+      const pending = jobs.filter(job => job.status === "pending").length;
+      const status = routine.valid === false ? " (invalid)" : routine.job_count > jobs.length ? ` — ${routine.job_count} active/pending (first ${jobs.length} shown)` : running || pending ? ` — ${running} running / ${pending} pending` : routine.busy ? " — running" : "";
+      button.textContent = `${routine.name || routine.id}${status}${routine.cooldown_remaining > 0 ? ` — cooldown ${Math.ceil(routine.cooldown_remaining)}s` : ""}`;
+    }
+  }
+
+  _renderRoutineLive() {
+    if (this._view !== "routines" || !this._liveBox || !this._draft) return;
+    const routine = this._data.routines.find(r => String(r.id).toLowerCase() === String(this._selected || "").toLowerCase());
+    const stats = routine?.statistics || {};
+    const jobs = routine?.jobs || [];
+    this._liveBox.replaceChildren(el("h2", "Live execution"), el("p", `Runs: ${stats.run_count || 0} · Last run: ${stats.last_run || "Never"} · Last status: ${stats.last_status || "—"}. Live updates; no Refresh needed.`, "muted"));
+    this._liveBox.append(el("p", routine?.cooldown_remaining > 0 ? `Cooldown: ${Math.ceil(routine.cooldown_remaining)}s remaining. Rejected requests do not extend it.` : "Cooldown ready (conditions and overlap policy still apply).", "hint"));
+    if (stats.last_status && stats.last_status !== "running") this._liveBox.append(el("p", `Latest outcome: ${{done:"Completed",cancelled:"Cancelled",failed:"Failed",interrupted:"Interrupted on restart"}[stats.last_status] || stats.last_status}${stats.last_reason ? ` · ${stats.last_reason}` : ""}${stats.last_error_type ? ` · ${stats.last_error_type}` : ""}`));
+    if (this._liveError) this._liveBox.append(el("p", "Live updates temporarily unavailable; retrying. Your edits are retained.", "field-error"));
+    if (!this._selected) this._liveBox.append(el("p", "Save this draft before requesting a run.", "hint"));
+    let draftMatches = false;
+    try {
+      const draft = this._payload(false);
+      draftMatches = Boolean(routine) && this._stableJSON(draft.actions || draft.steps || []) === this._stableJSON(routine.definition?.actions || routine.definition?.steps || []);
+    } catch (error) { /* Invalid/unapplied JSON must not be highlighted as a saved run. */ }
+    const matching = jobs.filter(job => draftMatches && job.action_revision && job.action_revision === routine?.action_revision);
+    if (routine?.job_count > jobs.length) this._liveBox.append(el("p", `Showing the first ${jobs.length} of ${routine.job_count} active/pending jobs. Timeline markers refer to displayed matching jobs only.`, "notice"));
+    if (jobs.length !== matching.length) this._liveBox.append(el("p", "Execution uses a different saved action snapshot. Timeline highlights are hidden for those runs; editing never changes in-flight steps.", "notice"));
+    for (const job of jobs) {
+      const row = el("div", undefined, "live-run");
+      const queued = job.status === "pending";
+      const total = Math.max(0, Number(job.total_steps) || 0);
+      const completed = Math.max(0, Math.min(total, Number(job.completed_steps) || 0));
+      const label = queued ? job.queued ? "Queued — execution has not started" : "Accepted — starting" : job.step_index === null ? "Running — no action entered" : `Running step ${job.step_index + 1}/${total}: ${job.step_kind}`;
+      row.append(el("strong", label), el("p", `Run ${String(job.run_id || "").slice(0, 8)} · ${completed}/${total} steps completed${!queued && job.step_index !== null ? ` · Current step elapsed ${Number(job.step_elapsed || 0).toFixed(1)}s (no ETA)` : ""}`, "muted"));
+      const progress = el("progress");
+      progress.max = total || 1;
+      progress.value = completed;
+      progress.setAttribute("aria-label", `Completed steps for run ${job.run_id}`);
+      row.append(progress);
+      this._liveBox.append(row);
+    }
+    for (const { card, marker, summary, index } of this._timelineCards) {
+      const active = matching.filter(job => job.status === "running" && job.step_index === index).length;
+      const complete = matching.length > 0 && matching.every(job => job.completed_steps > index);
+      card.setAttribute("data-running", String(active > 0));
+      card.setAttribute("data-completed", String(!active && complete));
+      marker.textContent = active ? `Running${active > 1 ? ` (${active} jobs)` : ""}` : complete ? "Completed" : "";
+      marker.hidden = !marker.textContent;
+      summary.textContent = this._stepSummary(this._draft.actions?.[index]);
+    }
+  }
+
+  _scheduleLive(delay = 1000) {
+    clearTimeout(this._liveTimer);
+    if (!this._liveStopped && ["overview", "routines"].includes(this._view)) this._liveTimer = setTimeout(() => this._refreshOverview(), delay);
+  }
+
+  /* ---------------------------------------------------- guided starters */
+
+  _templateGallery() {
+    const gallery = el("div", undefined, "template-grid");
+    for (const [type, template] of Object.entries(ROUTINE_TEMPLATES)) {
+      const card = el("div", undefined, "template");
+      const icon = el("ha-icon"); icon.icon = template.icon;
+      const choose = el("button", `Use ${template.name}`);
+      choose.addEventListener("click", () => this._beginTemplate(type));
+      card.append(icon, el("h3", template.name), el("p", template.description, "muted"), choose);
+      gallery.append(card);
+    }
+    return gallery;
+  }
+
+  async _beginTemplate(type) {
+    if (!ROUTINE_TEMPLATES[type] || !await this._mayDiscard("Choose a template and discard unsaved edits?")) return;
+    this._wizard = null;
+    this._draft = null;
+    this._selected = null;
+    this._resetHistory(true);
+    if (this._view !== "routines") await this._switchView("routines");
+    if (this._view !== "routines" || this._pending || this._loading) return;
+    this._wizard = { type, lights: [], players: [], sensor: "", asset: "", holiday: "", automatic: false };
+    this._setMessage(null);
+    this._renderEditor();
+  }
+
+  _renderTemplateWizard() {
+    const wizard = this._wizard;
+    const template = ROUTINE_TEMPLATES[wizard.type];
+    this._editor.append(el("h2", `Configure: ${template.name}`), el("p", template.description), el("p", "1. Choose devices and gates → 2. Create an unsaved draft → 3. Review and Save. Run only when ready.", "hint"));
+    const put = key => value => { wizard[key] = value; };
+    if (["porch", "christmas"].includes(wizard.type)) this._editor.append(this._field(entities("lights", "Target lights", ["light"], { required: true, multiple: true }), wizard, put("lights")));
+    if (wizard.type === "motion" || wizard.type === "porch") {
+      this._editor.append(this._field(entities("sensor", wizard.type === "motion" ? "Motion sensor" : "Optional motion sensor", ["binary_sensor"], { required: wizard.type === "motion" }), wizard, put("sensor")));
+      this._editor.append(this._field({ key: "asset", label: wizard.type === "motion" ? "Sound" : "Optional sound", kind: "asset", required: wizard.type === "motion" }, wizard, put("asset")));
+      this._editor.append(this._field(entities("players", "Explicit speakers", ["media_player"], { required: wizard.type === "motion", multiple: true }), wizard, put("players")));
+      this._editor.append(el("p", "Porch sound requires both a sound and explicit speakers. No default media players are silently added.", "hint"));
+    }
+    if (wizard.type !== "demo") {
+      this._editor.append(this._field(select("holiday", "Optional holiday gate", this._data.holidays.filter(h => h.enabled).map(h => ({ value: h.id, label: h.name }))), wizard, put("holiday")));
+      this._editor.append(this._field(boolean("automatic", "Enable automatic trigger in the generated draft"), wizard, put("automatic")));
+      this._editor.append(el("p", "Automatic triggers are OFF by default. If enabled, saving attaches them immediately and can start real effects without pressing Run. Without a holiday gate, the trigger is not holiday-restricted.", "notice"));
+    }
+    if (wizard.type === "motion" && !this._data.audio.length) this._editor.append(el("p", "Upload a sound in the Audio tab first. This wizard never imports or plays audio automatically.", "notice"));
+    const create = el("button", "Create unsaved draft", "primary");
+    create.addEventListener("click", () => this._createTemplateDraft());
+    const cancel = el("button", "Cancel setup");
+    cancel.addEventListener("click", async () => {
+      if (!await this._mayDiscard("Cancel this template setup?")) return;
+      this._wizard = null;
+      this._renderEditor();
+    });
+    this._editor.append(create, cancel);
+  }
+
+  _createTemplateDraft() {
+    if (!this._wizard || this._pending || this._loading) return;
+    const invalid = this._fields.filter(record => record.field.kind && !this._validateField(record, record.input.value));
+    if (invalid.length) {
+      this._focusControl(invalid[0].input);
+      this._setMessage("Complete the highlighted setup fields before creating a draft.", true);
+      return;
+    }
+    const config = this._wizard;
+    const type = config.type;
+    const array = value => Array.isArray(value) ? value.filter(Boolean) : value ? [value] : [];
+    const lights = array(config.lights);
+    const players = array(config.players);
+    const sound = this._data.audio.find(asset => asset.id === config.asset);
+    const fail = message => { this._setMessage(message, true); return null; };
+    if (["porch", "christmas"].includes(type) && (!lights.length || lights.some(id => !String(id).startsWith("light.")))) return fail("Choose at least one target light.");
+    if (type === "motion" && (!String(config.sensor || "").startsWith("binary_sensor.") || !sound || !players.length)) return fail("Choose a motion sensor, a catalog sound and explicit speakers.");
+    if (players.some(id => !String(id).startsWith("media_player."))) return fail("Choose media-player speakers.");
+    if (type === "porch" && (config.asset || players.length) && (!sound || !players.length)) return fail("For optional porch audio, select both a catalog sound and explicit speakers, or clear both.");
+    if (config.holiday && !this._data.holidays.some(h => h.enabled && h.id === config.holiday)) return fail("Choose an enabled holiday or clear the holiday gate.");
+    if (type === "porch" && config.automatic && !String(config.sensor || "").startsWith("binary_sensor.")) return fail("Choose the motion sensor before enabling the porch trigger.");
+    let actions;
+    if (type === "demo") actions = [{ delay: 2 }, { delay: 1 }];
+    else if (type === "christmas") actions = [{ fade: { entity_id: lights, mode: "cycle", colors: ["red", "gold", "green"], duration: 15, cycles: 3 } }];
+    else if (type === "motion") actions = [{ play_sound: { entity_id: players, asset: sound.id, volume: 0.25, await: false } }];
+    else {
+      actions = [{ fade: { entity_id: lights, colors: ["orange", "purple"], duration: 1.5 } }];
+      if (sound) actions.push({ play_sound: { entity_id: players, asset: sound.id, volume: 0.25, await: false } });
+      actions.push({ delay: 2 }, { turn_off: { entity_id: lights } });
+    }
+    const base = slug(ROUTINE_TEMPLATES[type].name);
+    const ids = new Set(this._data.routines.map(routine => String(routine.id).toLowerCase()));
+    let id = base;
+    for (let suffix = 2; ids.has(id.toLowerCase()); suffix++) id = `${base}_${suffix}`;
+    const triggers = !config.automatic || type === "demo" ? [] : type === "christmas" ? [{ platform: "sun", event: "sunset" }] : [{ platform: "state", entity_id: config.sensor, to: "on" }];
+    this._draft = { id, name: ROUTINE_TEMPLATES[type].name, actions, trigger: triggers, condition: config.holiday ? [{ holiday: config.holiday }] : [], policy: type === "christmas" ? "interrupt" : "skip", cooldown: type === "demo" ? 5 : type === "motion" ? 60 : 30 };
+    this._wizard = null;
+    this._selected = null;
+    this._resetHistory(false);
+    this._setMessage(`Created unsaved “${this._draft.name}” (${id}). Review before saving${triggers.length ? "; automatic triggers are enabled in this draft" : "; automatic triggers are off"}.`);
+    this._renderList();
+    this._renderEditor();
+  }
+
+  _quickstart() {
+    const box = el("details", undefined, "preview");
+    box.open = !this._data.routines.some(r => r.valid);
+    box.append(el("summary", "Quickstart and routine templates"), el("p", "Build safely: configure a holiday if needed, optionally add colors/sounds, then choose a routine template. Nothing here saves, uploads or runs itself.", "muted"));
+    const steps = el("div", undefined, "template-grid");
+    for (const [view, title, done, optional] of [
+      ["holidays", "1. Holiday dates", this._data.holidays.some(h => h.enabled), true],
+      ["palettes", "2. Reusable colors", this._data.palettes.length > 0, true],
+      ["audio", "3. Sounds", this._data.audio.length > 0, true],
+      ["routines", "4. Routine", this._data.routines.some(r => r.valid), false],
+    ]) {
+      const card = el("div", undefined, "template");
+      const button = el("button", `Open ${view}`);
+      button.addEventListener("click", () => this._switchView(view));
+      card.append(el("strong", title), el("p", done ? "Ready" : optional ? "Optional — add when needed" : "Choose a template below", "muted"), button);
+      steps.append(card);
+    }
+    box.append(steps, el("h2", "Start with a template"), this._templateGallery());
+    return box;
   }
 
   /* --------------------------------------------------------- overview */
 
   async _refreshOverview() {
-    if (this._view !== "overview" || this._loading || this._pending) return;
+    if (this._liveStopped || !["overview", "routines"].includes(this._view)) return;
+    if (this._loading || this._pending || document.hidden) { this._scheduleLive(); return; }
     if (this._overviewRefreshing) { this._overviewAgain = true; return; }
+    const generation = this._liveGeneration;
     this._overviewRefreshing = true;
     try {
       const result = await this._call("list_routines", {});
-      if (this._view !== "overview") return;
+      if (generation !== this._liveGeneration || this._liveStopped || !["overview", "routines"].includes(this._view)) return;
       this._data.overview = result.overview || {};
       this._data.routines = result.routines || [];
-      this._renderOverviewStatus();
+      this._liveError = false;
+      if (this._view === "overview") this._renderOverviewStatus();
+      else { this._renderRoutineLive(); this._updateRoutineList(); }
     } catch (error) {
-      if (this._view === "overview") this._setMessage("Could not refresh overview. Use Refresh to retry.", true);
+      if (generation === this._liveGeneration) {
+        this._liveError = true;
+        if (this._view === "routines") this._renderRoutineLive();
+        else if (this._view === "overview") this._renderOverviewStatus();
+      }
     } finally {
       this._overviewRefreshing = false;
-      if (this._overviewAgain) { this._overviewAgain = false; this._overviewTimer = setTimeout(() => this._refreshOverview(), 300); }
+      const delay = this._liveError ? 5000 : this._overviewAgain ? 200 : 1000;
+      this._overviewAgain = false;
+      this._scheduleLive(delay);
     }
   }
 
   _renderOverview() {
     this._overview.replaceChildren(el("h2", "At a glance"));
+    this._overview.append(this._quickstart());
     const refresh=el("button","Refresh overview");refresh.addEventListener("click",()=>this._reload());this._overview.append(refresh);
     this._overviewStatus = el("div");
     this._overview.append(this._overviewStatus);
@@ -863,12 +1230,13 @@ class HolidayPanel extends HTMLElement {
     metric("Running / queued routines", String(state.job_count || 0), state.override_mode === "force_off" ? "Controller forced off" : state.available === false ? "Controller unavailable" : `Override: ${state.override_mode || "auto"}`);
     metric("Master volume", `${Math.round((state.master_volume ?? 1)*100)}%`, "Controller playback, not browser preview volume");
     const running = el("ul", undefined, "activity");
-    for (const job of state.jobs || []) running.append(el("li", `${job.name} · ${job.status === "pending" ? "Queued" : "Running"}`));
+    for (const job of state.jobs || []) running.append(el("li", `${job.name} · ${job.status === "pending" ? job.queued === false ? "Starting" : "Queued" : job.step_index !== null && job.step_index !== undefined ? `Step ${job.step_index + 1}/${job.total_steps}: ${job.step_kind}` : "Running"}`));
     if (!running.children.length) running.append(el("li", "No routine jobs running or queued.", "muted"));
     const activity = el("ul", undefined, "activity");
     for (const entry of state.activity || []) activity.append(el("li", `${entry.name} · ${entry.status} · ${entry.run_count} runs · ${entry.timestamp}`, "muted"));
     if (!activity.children.length) activity.append(el("li", "No routine activity yet. Accepted executions will appear here.", "muted"));
     this._overviewStatus.replaceChildren(metrics, el("p", `${this._data.palettes.length} palettes · ${this._data.audio.length} sounds · ${this._data.routines.length} stored routines`, "muted"), el("h2", "Active routines"), running, el("h2", "Latest routine activity"), activity);
+    if (this._liveError) this._overviewStatus.append(el("p", "Live updates unavailable; retrying. The displayed status is the last successful snapshot.", "field-error"));
   }
 
   async _applyControl(service, data) {
@@ -1343,7 +1711,7 @@ class HolidayPanel extends HTMLElement {
       input.value = value === undefined ? "" : JSON.stringify(value, null, 2);
       decode = value => value.trim() ? JSON.parse(value) : undefined;
     } else if (field.kind === "entities") {
-      const multiple = ["entity_id"].includes(field.key);
+      const multiple = field.multiple ?? ["entity_id"].includes(field.key);
       input.selector = { entity: { multiple, ...(field.domains.includes("*") ? {} : { filter: { domain: field.domains } }) } };
       input.value = multiple ? (Array.isArray(value) ? [...value] : value ? [value] : []) : value || "";
       decode = value => {
@@ -1662,11 +2030,13 @@ class HolidayPanel extends HTMLElement {
 
   async _save() {
     if (!this._hass || this._pending || this._loading || this._view === "overview") return null;
+    if (this._wizard) { this._setMessage("Create and review the unsaved draft before saving."); return null; }
     try {
       const payload = this._payload();
       const kind = this._view === "audio" ? "audio" : this._view === "palettes" ? "palette" : this._view === "holidays" ? "holiday" : "routine";
       if (!payload.id) throw new Error(`Give the ${kind} a name or an ID.`);
       if (this._selected && payload.id !== this._selected) throw new Error(`Keep the existing ${kind} ID to preserve references and statistics.`);
+      if (!this._selected && this._entries().some(entry => kind === "palette" ? entry.id === payload.id : String(entry.id).toLowerCase() === payload.id.toLowerCase())) throw new Error("This ID already exists. Select that item to edit it, or choose a new ID; new drafts never overwrite existing entries silently.");
       const invalid = this._fields.filter(record => {
         // Guided fields are hidden when holiday/section JSON is authoritative.
         if (this._rawModes.has("holiday") && record.input !== this._holidayRawArea) return false;
@@ -1675,11 +2045,18 @@ class HolidayPanel extends HTMLElement {
         return record.invalid;
       });
       if (invalid.length) {
+        const step = this._timelineCards.find(step => step.index === invalid[0].stepIndex);
+        if (step) {
+          step.body.hidden = false;
+          this._collapsedActions.delete(step.index);
+          step.collapse.textContent = "Collapse";
+          step.collapse.setAttribute("aria-expanded", "true");
+        }
         this._focusControl(invalid[0].input);
         throw new Error("Please correct the highlighted fields before saving.");
       }
       this._setPending(true);
-      const result = kind === "audio" ? await this._call("update_audio", {asset_id:payload.id,name:payload.name,tags:payload.tags||[],default_volume:payload.default_volume}) : await this._call(`save_${kind}`, { [kind]: payload });
+      const result = kind === "audio" ? await this._call("update_audio", {asset_id:payload.id,name:payload.name,tags:payload.tags||[],default_volume:payload.default_volume}) : await this._call(`save_${kind}`, { [kind]: payload, ...(kind === "routine" ? { create_only: !this._selected } : {}) });
       const saved = kind === "audio" ? result?.asset : result?.[kind];
       const savedId = saved?.id || payload.id;
       this._selected = savedId;
@@ -1714,8 +2091,12 @@ class HolidayPanel extends HTMLElement {
     if (!id) return;
     this._setPending(true);
     try {
-      await this._call("run_routine", { routine_id: id }, false);
-      this._setMessage(`Run requested for “${id}”. Conditions, cooldown and overlap policy still apply.`);
+      const result = await this._call("request_routine", { routine_id: id });
+      if (result.accepted) this._setMessage(`Run requested for “${id}”: ${result.status === "queued" ? "queued (not started yet)" : "accepted"}. Run ${String(result.run_id || "").slice(0, 8)}. Conditions, cooldown and overlap policy still apply.`);
+      else if (result.status === "skipped") {
+        const reasons = { conditions: "conditions did not match", cooldown: `cooldown (${Math.ceil(result.cooldown_remaining || 0)}s remaining)`, overlap: "overlap policy skipped the request", force_off: "controller is forced off" };
+        this._setMessage(`Skipped “${id}”: ${reasons[result.reason] || result.reason || "not admitted"}. No new run was started.`);
+      } else this._setMessage(`Run requested for “${id}”; admission feedback is unavailable. Check live status.`);
     } catch (error) {
       this._setMessage(error?.message || String(error), true);
     }
