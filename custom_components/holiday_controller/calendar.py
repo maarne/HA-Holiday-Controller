@@ -51,7 +51,7 @@ def _days_in_month(y: int, m: int) -> int:
     return 31
 
 
-def _nth_weekday_of_month(year: int, month: int, nth: int, weekday: int) -> date:
+def _nth_weekday_of_month(year: int, month: int, nth: int, weekday: int) -> date | None:
     """Return date of nth occurrence of weekday in month (ISO weekday Mon=0?).
 
     We'll treat weekday as 0=Monday .. 6=Sunday (common in HA) for simplicity.
@@ -63,12 +63,11 @@ def _nth_weekday_of_month(year: int, month: int, nth: int, weekday: int) -> date
     day = 1 + delta + (nth - 1) * 7
     last = _days_in_month(year, month)
     if day > last:
-        # clamp to last day if invalid (rare)
-        day = last
+        return None
     return date(year, month, day)
 
 
-def evaluate_date_rule(rule: DateRule, year: int) -> date | tuple[date, date]:
+def evaluate_date_rule(rule: DateRule, year: int) -> date | tuple[date, date] | None:
     """Evaluate a date rule for a given year.
 
     Returns a single date or (start, end) for spans.
@@ -135,6 +134,25 @@ def is_within_window(
     return t >= s or t <= e  # overnight
 
 
+def holiday_occurrences(holidays: list[Holiday], years):
+    """Shared occurrence expansion; missing fifth weekdays and bad legacy rules skip."""
+    for year in years:
+        if not 1 <= year <= 9999:
+            continue
+        for holiday in holidays:
+            if not holiday.enabled or holiday.date_rule is None:
+                continue
+            try:
+                value = evaluate_date_rule(holiday.date_rule, year)
+            except ValueError, OverflowError:
+                continue
+            if value is not None:
+                beginning, ending = (
+                    value if isinstance(value, tuple) else (value, value)
+                )
+                yield beginning, ending, holiday
+
+
 def find_active_holiday(
     holidays: list[Holiday],
     ref: datetime | None = None,
@@ -145,57 +163,11 @@ def find_active_holiday(
     now = dt_util.as_local(ref or dt_util.now())
     today = now.date()
     year = today.year
-    # evaluate all enabled
-    candidates: list[tuple[date, Holiday, bool]] = []  # (start, holiday, spans)
-    for h in holidays:
-        if not h.enabled or h.date_rule is None:
-            continue
-        ev = evaluate_date_rule(h.date_rule, year)
-        if isinstance(ev, tuple):
-            d0, d1 = ev
-            candidates.append((d0, h, True))
-        else:
-            candidates.append((ev, h, False))
-    # also consider next year for "upcoming"
-    candidates_next: list[tuple[date, Holiday, bool]] = []
-    for h in holidays:
-        if not h.enabled or h.date_rule is None:
-            continue
-        ev = evaluate_date_rule(h.date_rule, year + 1)
-        if isinstance(ev, tuple):
-            d0, d1 = ev
-            candidates_next.append((d0, h, True))
-        else:
-            candidates_next.append((ev, h, False))
-    # check spans first for "active now"
-    # simple: if today between start/end inclusive for single-day spans? treat as range
-    # build a flat list of (start,end,holiday)
-    items: list[tuple[date, date, Holiday]] = []
-    for d0, h, spans in candidates:
-        if spans:
-            ev = evaluate_date_rule(h.date_rule, year)
-            assert isinstance(ev, tuple)
-            d1 = ev[1]
-        else:
-            d1 = d0
-        items.append((d0, d1, h))
-    for d0, h, spans in candidates_next:
-        if spans:
-            ev = evaluate_date_rule(h.date_rule, year + 1)
-            assert isinstance(ev, tuple)
-            d1 = ev[1]
-        else:
-            d1 = d0
-        items.append((d0, d1, h))
-    # Also consider last year's spans: "12-25 to 01-01" is still active on
-    # January 1st, which belongs to the next calendar year. Appended last so
-    # current-year matches win.
-    for h in holidays:
-        if not h.enabled or h.date_rule is None:
-            continue
-        ev = evaluate_date_rule(h.date_rule, year - 1)
-        if isinstance(ev, tuple):
-            items.append((ev[0], ev[1], h))
+    # Previous anchors cover positive offsets/New-Year spans; future anchors
+    # cover negative offsets. A fifth weekday in leap February can be 40 years
+    # away across a Gregorian century, so do not invent an occurrence next year.
+    years = [year, *range(year + 1, year + 41), year - 1, year - 2]
+    items = list(holiday_occurrences(holidays, years))
     # find active (today in range)
     for d0, d1, h in items:
         if d0 <= today <= d1:
@@ -245,35 +217,28 @@ def holiday_events(
     first_year = max(1, dt_util.as_local(start).year - 2)
     last_year = min(9999, dt_util.as_local(end).year + 2)
     events = []
-    for holiday in holidays:
-        if not holiday.enabled or holiday.date_rule is None:
+    for beginning, ending, holiday in holiday_occurrences(
+        holidays, range(first_year, last_year + 1)
+    ):
+        try:
+            event = CalendarEvent(
+                start=beginning,
+                end=ending + timedelta(days=1),
+                summary=holiday.name,
+                uid=f"{holiday.id}:{beginning.isoformat()}",
+                description=(
+                    f"Holiday ID: {holiday.id}. Active hours and weekday "
+                    "gates are configured in Holiday Controller."
+                ),
+            )
+        except ValueError, OverflowError:
+            # A legacy invalid definition must not break every event query.
             continue
-        for year in range(first_year, last_year + 1):
-            try:
-                occurrence = evaluate_date_rule(holiday.date_rule, year)
-                beginning, ending = (
-                    occurrence
-                    if isinstance(occurrence, tuple)
-                    else (occurrence, occurrence)
-                )
-                event = CalendarEvent(
-                    start=beginning,
-                    end=ending + timedelta(days=1),
-                    summary=holiday.name,
-                    uid=f"{holiday.id}:{beginning.isoformat()}",
-                    description=(
-                        f"Holiday ID: {holiday.id}. Active hours and weekday "
-                        "gates are configured in Holiday Controller."
-                    ),
-                )
-            except ValueError, OverflowError:
-                # A legacy invalid definition must not break every event query.
-                continue
-            if (
-                dt_util.as_utc(event.start_datetime_local) < end
-                and dt_util.as_utc(event.end_datetime_local) > start
-            ):
-                events.append(event)
+        if (
+            dt_util.as_utc(event.start_datetime_local) < end
+            and dt_util.as_utc(event.end_datetime_local) > start
+        ):
+            events.append(event)
     return sorted(events, key=lambda event: (event.start, event.end, event.uid))
 
 

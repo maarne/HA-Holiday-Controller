@@ -87,7 +87,9 @@ class AudioCatalog:
         self.hass = hass
         self.max_bytes = max_bytes
         self.directory = Path(hass.config.path("holiday_audio"))
-        self._store: Store[dict[str, Any]] = Store(hass, 1, "holiday_controller_audio")
+        self._store: Store[dict[str, Any]] = Store(
+            hass, 1, "holiday_controller_audio", atomic_writes=True
+        )
         self._assets: dict[str, AudioAsset] = {}
         self._lock = asyncio.Lock()
         self._closed = False

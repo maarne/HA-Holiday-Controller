@@ -117,7 +117,7 @@ class CurrentHolidaySensor(
             {
                 "id": r.id,
                 "name": r.name,
-                "busy": any(j.key == f"routine:{r.id}" for j in jobs),
+                "busy": any(j.key.lower() == f"routine:{r.id}".lower() for j in jobs),
             }
             for r in data.get("routines", [])
         ]

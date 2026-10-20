@@ -6,6 +6,17 @@ the dashboard card and the current-holiday sensor.
 
 ## Visual editor
 
+Holiday and routine IDs are matched case-insensitively; imported duplicates retain
+the first definition and are reported for repair. Saving an existing ID preserves
+its original spelling. Palette IDs remain case-sensitive.
+
+Relative dates use adjacent anchor years, including the full ±366-day offset range,
+so New-Year occurrences agree between runtime gates, previews and calendar queries.
+A nonexistent **fifth weekday has no occurrence that year**; it is not moved to
+month-end or to the fourth weekday. The runtime searches up to 40 future anchor years
+for rare leap-February fifth weekdays. Preview/calendar queries remain bounded to
+their requested date horizons and may show no occurrence inside that range.
+
 Entity fields use native HA pickers, and the holiday preview shows the unsaved
 draft's dates, countdown, readable hours/offsets and enabled state. Undo/redo,
 inline errors and unsaved-change safeguards are described in the [editor guide](editor.md).

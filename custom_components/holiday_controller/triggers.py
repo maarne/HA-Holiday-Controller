@@ -61,9 +61,8 @@ class TriggerEngine:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the engine."""
         self.hass = hass
-        self._removers: list[CALLBACK_TYPE] = []
+        self._subscriptions: dict[str, tuple[str, CALLBACK_TYPE | None]] = {}
         self._lock = asyncio.Lock()
-        self._signature: tuple[tuple[str, str], ...] = ()
         self._closing = False
 
     async def async_apply(self, routines: list[Routine]) -> None:
@@ -73,23 +72,35 @@ class TriggerEngine:
         60-second refresh tick from churning subscriptions when only the
         calendar moved.
         """
-        signature = tuple(
-            sorted(
-                (routine.id, trigger_signature(routine.trigger))
-                for routine in routines
-                if routine.trigger
-            )
-        )
+        desired = {}
+        for routine in routines:
+            if routine.trigger:
+                desired.setdefault(routine.id.lower(), routine)
         async with self._lock:
-            if self._closing or signature == self._signature:
+            if self._closing:
                 return
-            self._remove_all()
-            self._signature = signature
-            for routine in routines:
-                if routine.trigger:
-                    await self._async_attach(routine)
+            for key, (signature, remove) in list(self._subscriptions.items()):
+                if key not in desired or signature != trigger_signature(
+                    desired[key].trigger
+                ):
+                    if remove is not None:
+                        remove()
+                    del self._subscriptions[key]
+            for key, routine in desired.items():
+                if key not in self._subscriptions:
+                    remove = await self._async_attach(routine)
+                    self._subscriptions[key] = (
+                        trigger_signature(routine.trigger),
+                        remove,
+                    )
 
-    async def _async_attach(self, routine: Routine) -> None:
+    @property
+    def _removers(self) -> list[CALLBACK_TYPE]:
+        return [
+            remove for _, remove in self._subscriptions.values() if remove is not None
+        ]
+
+    async def _async_attach(self, routine: Routine) -> CALLBACK_TYPE | None:
         """Validate and attach one routine's triggers; never raises."""
         try:
             config = normalize_triggers(routine.trigger)
@@ -116,10 +127,10 @@ class TriggerEngine:
             _LOGGER.exception("Failed to attach triggers for routine %r", routine.id)
             return
         if remove is not None:
-            self._removers.append(remove)
             _LOGGER.debug(
                 "Attached %d trigger(s) for routine %r", len(validated), routine.id
             )
+        return remove
 
     def _action_for(self, routine_id: str):  # noqa: ANN202 - small closure factory
         async def _action(
@@ -149,11 +160,10 @@ class TriggerEngine:
     def _remove_all(self) -> None:
         for remove in self._removers:
             remove()
-        self._removers.clear()
+        self._subscriptions.clear()
 
     async def async_shutdown(self) -> None:
         """Detach every trigger before the integration unloads."""
         self._closing = True
         async with self._lock:
             self._remove_all()
-            self._signature = ()

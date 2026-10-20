@@ -15,6 +15,11 @@ through `holiday_controller.save_routine`.
 
 ### Execution safety limits
 
+Definition, control and audio-catalog stores now use Home Assistant atomic file
+replacement as well as existing transaction locks/cancellation shielding. This keeps
+a failed replacement from leaving partially written JSON; it is not a guarantee
+against every filesystem/hardware failure. Stored data shapes and versions are unchanged.
+
 Every action is preflighted before admission or any earlier action executes. Invalid
 requests do not consume cooldown or execution counts. Interactive saves use the same
 validators; invalid imported actions remain inspectable but cannot execute.

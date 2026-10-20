@@ -480,4 +480,5 @@ async def test_routine_id_case_edits_keep_entity_identity_and_totals_after_reloa
     await hass.async_block_till_done()
     state = hass.states.get(original_id)
     assert state.state == "1"
-    assert state.attributes["routine_id"] == "SCARE"
+    # Matching is case-insensitive, but a save must retain stored spelling.
+    assert state.attributes["routine_id"] == "scare"

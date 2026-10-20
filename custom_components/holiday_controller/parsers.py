@@ -531,10 +531,10 @@ def parse_stored(
         except (TypeError, ValueError, OverflowError) as err:
             errors.append(f"holidays[{index}]: {err}")
             continue
-        if holiday.id in seen_holidays:
+        if holiday.id.lower() in seen_holidays:
             errors.append(f"holidays[{index}]: duplicate holiday id {holiday.id!r}")
             continue
-        seen_holidays.add(holiday.id)
+        seen_holidays.add(holiday.id.lower())
         holidays.append(holiday)
 
     seen_routines: set[str] = set()
@@ -548,10 +548,10 @@ def parse_stored(
         except (TypeError, ValueError, OverflowError) as err:
             errors.append(f"routines[{index}]: {err}")
             continue
-        if routine.id in seen_routines:
+        if routine.id.lower() in seen_routines:
             errors.append(f"routines[{index}]: duplicate routine id {routine.id!r}")
             continue
-        seen_routines.add(routine.id)
+        seen_routines.add(routine.id.lower())
         routines.append(routine)
 
     return holidays, routines, errors

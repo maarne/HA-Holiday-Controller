@@ -58,7 +58,7 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.forced_holiday_id: str | None = None
         self.master_volume = 1.0
         self._controls: Store[dict[str, Any]] = Store(
-            hass, 1, "holiday_controller_controls"
+            hass, 1, "holiday_controller_controls", atomic_writes=True
         )
         self._control_lock = asyncio.Lock()
         self._store_lock = asyncio.Lock()
@@ -194,6 +194,15 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Routine ID already exists; choose a new ID "
                     "or edit the existing routine"
                 )
+            canonical["id"] = next(
+                (
+                    stored_routine_id(item)
+                    for item in stored.get("routines") or []
+                    if (stored_routine_id(item) or "").lower()
+                    == canonical["id"].lower()
+                ),
+                canonical["id"],
+            )
             routines = [
                 item
                 for item in stored.get("routines") or []

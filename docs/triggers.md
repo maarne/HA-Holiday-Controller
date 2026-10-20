@@ -1,5 +1,10 @@
 # Triggers
 
+Subscriptions are diffed per case-insensitive routine ID and trigger definition.
+Adding, editing or deleting another routine does not detach unchanged subscriptions
+or reset their pending `for:` timers. Changing a routine's own trigger still replaces
+its subscription, and unloading detaches all remaining subscriptions.
+
 A routine can fire **itself** — no automation, no blueprint. Add a `trigger:` list to
 the routine; the integration subscribes each trigger with Home Assistant's own trigger
 engine and runs the routine through the same path as

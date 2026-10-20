@@ -37,7 +37,9 @@ class HolidayStore:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the store."""
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True
+        )
 
     async def async_load(self) -> dict[str, Any]:
         """Load stored data, or an empty dict on first run."""
