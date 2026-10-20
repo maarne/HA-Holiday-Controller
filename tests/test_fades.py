@@ -211,7 +211,7 @@ def test_spec_from_dict_rejects_bad_input() -> None:
         spec_from_dict({"entity_id": ["light.x"], "mode": "wobble"})
     with pytest.raises(ValueError, match="Unknown curve"):
         spec_from_dict({"entity_id": ["light.x"], "curve": "wobble"})
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="duration"):
         spec_from_dict({"entity_id": ["light.x"], "duration": 0})
     with pytest.raises(ValueError, match="Unknown color"):
         spec_from_dict({"entity_id": ["light.x"], "colors": ["notacolor"]})

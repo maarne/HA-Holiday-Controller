@@ -16,11 +16,18 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from .actions import ActionEngine
+from .authorization import (
+    ACTION_CONTEXT,
+    affected_targets,
+    async_authorizer,
+    step_targets,
+)
 from .condition import ConditionContext, evaluate
 from .const import DATA_COORDINATOR, DATA_ENGINE, DOMAIN
 from .models import Routine
 from .palettes import prepare_steps
 from .progress import action_revision
+from .validation import validate_steps
 
 if TYPE_CHECKING:
     from .actions.sequence import SequenceJob
@@ -108,6 +115,21 @@ async def async_execute_routine(
                 admission.update(accepted=False, status="skipped", reason="conditions")
             return None
 
+    check = await async_authorizer(hass, context)
+    ensure_enabled(engine)
+    try:
+        steps = validate_steps(
+            prepare_steps(routine.steps, data, engine.sound.default_players),
+            resolved=True,
+            default_interval=engine.fades.default_interval,
+        )
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ServiceValidationError(str(err)) from err
+    check(
+        affected_targets(
+            engine, step_targets(hass, steps), interrupt=routine.policy == "interrupt"
+        )
+    )
     remaining = engine.cooldowns.remaining(routine.id, routine.cooldown)
     if remaining > 0:
         _LOGGER.debug(
@@ -125,19 +147,18 @@ async def async_execute_routine(
             )
         return None
 
-    try:
-        steps = prepare_steps(routine.steps, data, engine.sound.default_players)
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
-
     run = engine.statistics.new_run(routine.id, routine.name, source, context)
-    job = engine.sequences.start(
-        f"routine:{routine.id}",
-        steps,
-        policy=routine.policy,
-        routine_run=run,
-        action_revision=action_revision(routine.steps),
-    )
+    token = ACTION_CONTEXT.set(context)
+    try:
+        job = engine.sequences.start(
+            f"routine:{routine.id}",
+            steps,
+            policy=routine.policy,
+            routine_run=run,
+            action_revision=action_revision(routine.steps),
+        )
+    finally:
+        ACTION_CONTEXT.reset(token)
     if job is not None:
         # No await separates the check, admission and record: simultaneous HA
         # trigger/service callbacks cannot both pass the same cooldown gate.

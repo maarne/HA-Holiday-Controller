@@ -418,6 +418,13 @@ class HolidayControllerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _evaluate(self, stored: dict[str, Any]) -> dict[str, Any]:
         """Compute the effective holiday without re-reading disk on a control change."""
+        stored = dict(stored) if isinstance(stored, Mapping) else {}
+        # Keep malformed raw entries editable; invalid collection shapes are not
+        # iterable definitions and must not break downstream consumers.
+        for key in ("holidays", "routines", "palettes"):
+            if key in stored and not isinstance(stored[key], list):
+                _LOGGER.warning("Invalid stored %s collection; expected a list", key)
+                stored[key] = []
         holidays, routines, errors = parse_stored(stored)
         palettes, palette_errors = palettes_from_list(stored.get("palettes", []))
         errors.extend(palette_errors)

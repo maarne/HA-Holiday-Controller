@@ -1,8 +1,26 @@
 # PLAN — Home Assistant Holiday Automation Controller
 
-Status: draft v1 (2026-10-19)
+Status: implementation complete; code-review fixes pending (2026-10-20)
 Architecture decision: **pure Home Assistant custom component** — no separate server.
 All triggers, actions, fades, audio, and UI live inside HA.
+
+### Current code review / fix backlog
+
+Review of `ced19ad` found 12 fix work items, including a reproduced public-service
+entity-permission bypass, invalid/unbounded action validation, incorrect cancellation
+outcomes and malformed-import failure isolation. **Do not equate green existing gates
+with full correctness/release approval.** Full findings, priorities, reproductions,
+acceptance tests and recommended sequence: [Review and fix plan](docs/review-and-fix-plan.md).
+
+Review baseline: 527 Python tests /97.91%, 92 frontend tests, lint/hassfest/local HACS
+passed. Additional isolated observations reproduce missing edge cases; live read-only/
+delay-only verification left definitions/catalog unchanged. No application fixes have
+been applied at the review baseline. The user subsequently authorized the four P1 fixes:
+permission/context preflight, bounded shared action validation, final-child cancellation
+outcomes and invalid-import isolation. Verification passed: **549 Python tests /97.23%
+coverage**, **92 frontend tests**, lint/hassfest/local HACS. Permanent regressions cover
+denied users/full affected target sets, caller context, preflight budgets, cancellation
+and setup/reload with bad imports. Changes remain uncommitted; P2 is a separate backlog.
 
 ### Decisions log (locked before Phase 0)
 

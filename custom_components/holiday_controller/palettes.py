@@ -70,7 +70,7 @@ def palettes_from_list(raw: Any) -> tuple[list[Palette], list[str]]:
                     default=item.get("default", False) is True,
                 )
             )
-        except (TypeError, KeyError, ValueError) as err:
+        except (TypeError, KeyError, ValueError, OverflowError) as err:
             errors.append(f"palettes[{index}]: {err}")
     return palettes, errors
 
@@ -114,7 +114,7 @@ def prepare_steps(
         if step.kind == "fade":
             params = fade_with_palette(params, data)
         elif step.kind == "play_sound" and not (
-            params.get("entity_id") or params.get("players")
+            params.get("entity_id") or params.get("players") or params.get("targets")
         ):
             params["entity_id"] = list(default_players)
         prepared.append(SequenceStep(step.kind, params))

@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- P1 review findings: enforce entity-control permissions before public action/control
+  effects and retain caller context in nested device calls; validate every action before
+  admission with finite bounds and sequence/frame budgets; preserve cancellation outcomes
+  when the final fade/sound child swallows task cancellation; isolate invalid imported
+  dates/colors/collection shapes without deleting stored definitions.
+
 - Cancelling a queued job no longer cancels its predecessor; jobs cancelled before
   task entry are finalized once. Deferred sequence entry keeps cooldown admission
   atomic before lifecycle-triggered automations can run.

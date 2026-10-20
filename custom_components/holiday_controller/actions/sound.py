@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
+from ..authorization import ACTION_CONTEXT
 from ..const import DATA_AUDIO, DOMAIN, SOUND_START_GRACE, SOUND_STOP_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,6 +58,11 @@ class SoundPlayer:
         self.enabled = True
         self.default_players: list[str] = []
         self._managed_volumes: dict[str, float | None] = {}
+
+    @property
+    def managed_players(self) -> tuple[str, ...]:
+        """Players affected by a live master-volume or force-off change."""
+        return tuple(self._managed_volumes)
 
     @property
     def jobs(self) -> tuple[SoundJob, ...]:
@@ -113,6 +119,7 @@ class SoundPlayer:
                 "volume_set",
                 {"entity_id": players, "volume_level": volume},
                 blocking=True,
+                context=ACTION_CONTEXT.get(),
             )
         elif self.master_volume != 1:
             for player, base in bases.items():
@@ -132,6 +139,7 @@ class SoundPlayer:
                 "media_content_type": content_type,
             },
             blocking=True,
+            context=ACTION_CONTEXT.get(),
         )
 
         if not self.enabled:
@@ -152,6 +160,7 @@ class SoundPlayer:
             "media_stop",
             {"entity_id": players},
             blocking=True,
+            context=ACTION_CONTEXT.get(),
         )
         for player in players:
             self._managed_volumes.pop(player, None)
@@ -175,6 +184,7 @@ class SoundPlayer:
             "volume_set",
             {"entity_id": players, "volume_level": volume},
             blocking=True,
+            context=ACTION_CONTEXT.get(),
         )
 
     async def async_shutdown(self) -> None:
@@ -284,7 +294,7 @@ def spec_from_dict(data: dict[str, Any]) -> SoundSpec:
     asset = data.get("asset") or data.get("sound")
     if not players:
         raise ValueError("No media players provided")
-    if not asset:
+    if not isinstance(asset, str) or not asset.strip():
         raise ValueError("No sound asset provided")
     volume = data.get("volume")
     if volume is not None and not 0.0 <= float(volume) <= 1.0:

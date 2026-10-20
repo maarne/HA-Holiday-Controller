@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from ..authorization import ACTION_CONTEXT
 from ..const import DEFAULT_FADE_STEP_INTERVAL
 from ..cooldowns import RoutineCooldowns
 from ..statistics import RoutineStatistics
@@ -53,6 +54,7 @@ class ActionEngine:
                     "turn_off",
                     {"entity_id": sorted(self.managed_lights)},
                     blocking=True,
+                    context=ACTION_CONTEXT.get(),
                 )
                 self.managed_lights.clear()
 

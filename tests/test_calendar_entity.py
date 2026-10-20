@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.holiday_controller.calendar import holiday_events
 from custom_components.holiday_controller.const import CONF_IMPORTED, DOMAIN
+from custom_components.holiday_controller.models import DateRule, Holiday
 from custom_components.holiday_controller.parsers import holiday_from_dict
 
 CALENDAR = "calendar.holiday_automation_controller"
@@ -102,8 +103,12 @@ def test_overlaps_sorted_and_invalid_legacy_rules_are_isolated():
     holidays = [
         holiday_from_dict({"name": "B", "date": "10-31"}),
         holiday_from_dict({"name": "A", "date": "10-31"}),
-        holiday_from_dict(
-            {"name": "Broken", "date": {"type": "fixed", "month": 13, "day": 1}}
+        # The import parser now rejects this; retain coverage of defensive
+        # calendar handling for an invalid model supplied by an internal caller.
+        Holiday(
+            id="broken",
+            name="Broken",
+            date_rule=DateRule(type="fixed", month=13, day=1),
         ),
     ]
     events = holiday_events(holidays, local(2026, 10, 1), local(2026, 11, 1))

@@ -6,6 +6,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from ..authorization import ACTION_CONTEXT
+
 RGBColor = tuple[int, int, int]
 
 # A practical palette of named colors (holiday sets included).
@@ -99,7 +101,9 @@ async def async_turn_on(
         data["rgb_color"] = rgb_color
     if transition is not None:
         data["transition"] = transition
-    await hass.services.async_call("light", "turn_on", data, blocking=True)
+    await hass.services.async_call(
+        "light", "turn_on", data, blocking=True, context=ACTION_CONTEXT.get()
+    )
 
 
 async def async_turn_off(
@@ -112,4 +116,6 @@ async def async_turn_off(
     data: dict[str, Any] = {"entity_id": entity_ids}
     if transition is not None:
         data["transition"] = transition
-    await hass.services.async_call("light", "turn_off", data, blocking=True)
+    await hass.services.async_call(
+        "light", "turn_off", data, blocking=True, context=ACTION_CONTEXT.get()
+    )

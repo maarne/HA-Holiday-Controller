@@ -15,12 +15,14 @@ from homeassistant.helpers.event import async_track_state_change_event
 from ..const import (
     DEFAULT_FADE_STEP_INTERVAL,
     EXTERNAL_BRIGHTNESS_TOLERANCE,
+    MAX_FADE_STEP_INTERVAL,
     MAX_PULSE_FRAMES,
     MIN_FADE_STEP_INTERVAL,
     PULSE_INTERVAL_FLOOR,
     WARN_FADE_STEP_INTERVAL,
 )
 from ..models import FADE_CURVES, FADE_MODE_ALIASES, FADE_MODES, FadeSpec
+from ..validation import MAX_FRAMES, finite
 from .lights import (
     RGBColor,
     async_turn_off,
@@ -90,6 +92,8 @@ def plan_frames(spec: FadeSpec, default_interval: float) -> list[FadeFrame]:
         return _plan_pulse(spec, stops, interval)
 
     steps = max(1, math.floor(spec.duration / interval + 1e-9))
+    if steps + 1 > MAX_FRAMES:
+        raise ValueError("Fade exceeds frame budget")
     step_interval = spec.duration / steps
 
     frames: list[FadeFrame] = []
@@ -167,6 +171,26 @@ def _plan_pulse(
 
 def spec_from_dict(data: dict[str, Any]) -> FadeSpec:
     """Build and validate a FadeSpec from service/step data."""
+    data = dict(data)
+    for key, default, low, high in (
+        ("duration", 3, 0.1, 3600),
+        ("exponent", 3, 1, 10),
+        ("transition", 0, 0, 300),
+        ("hold", 0, 0, 3600),
+        ("cycles", 1, 1, 100),
+        ("pulse_period", 1, 0.1, 60),
+        ("rate_acceleration", 1, 0.1, 1),
+    ):
+        data[key] = finite(
+            data.get(key, default), key, low, high, integer=key == "cycles"
+        )
+    for key in ("from_brightness", "to_brightness"):
+        if data.get(key) is not None:
+            data[key] = finite(data[key], key, 0, 255, integer=True)
+    if data.get("step_interval") is not None:
+        data["step_interval"] = finite(
+            data["step_interval"], "step_interval", 0.001, MAX_FADE_STEP_INTERVAL
+        )
     targets = data.get("entity_id") or data.get("targets") or []
     if isinstance(targets, str):
         targets = [targets]
@@ -183,6 +207,8 @@ def spec_from_dict(data: dict[str, Any]) -> FadeSpec:
     colors = data.get("colors") or []
     if isinstance(colors, str):
         colors = [part.strip() for part in colors.split(",")]
+    if not isinstance(colors, list) or len(colors) > 64:
+        raise ValueError("Use at most 64 fade colors")
 
     spec = FadeSpec(
         targets=list(targets),
@@ -254,8 +280,8 @@ class FadeEngine:
 
     def start(self, spec: FadeSpec) -> FadeJob:
         """Start a fade; supersedes any active fade on the same targets."""
-        self.cancel(spec.targets, reason="superseded")
         frames = plan_frames(spec, self.default_interval)
+        self.cancel(spec.targets, reason="superseded")
         job = FadeJob(spec=spec, frames=frames)
         self._jobs.append(job)
         job.task = self.hass.async_create_task(self._async_run(job))

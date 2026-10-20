@@ -13,6 +13,27 @@ through `holiday_controller.save_routine`.
 
 ## Schema
 
+### Execution safety limits
+
+Every action is preflighted before admission or any earlier action executes. Invalid
+requests do not consume cooldown or execution counts. Interactive saves use the same
+validators; invalid imported actions remain inspectable but cannot execute.
+
+- At most **256 steps**, **64 colors per fade** and **72,001 planned fade frames**
+  per sequence (pulse steps reserve their existing 2,000-frame cap).
+- Delay: finite **0–86,400s**; fade duration **0.1–3,600s**, hold **0–3,600s**,
+  transition **0–300s**, cycles **1–100**. Non-finite numbers and boolean numerics fail.
+- Light actions require light entities; sound actions require media-player entities.
+  Sound targets may be omitted only when configured default players can resolve them.
+- Public actions check HA entity-control permissions for the full effect set before
+  admission, including conflicting jobs they would cancel and stop-other-player targets.
+  Override/master controls additionally check the controller select/number and managed
+  affected entities. Device calls retain the originating HA user context; system
+  automations retain system context.
+
+These limits tighten previously under-validated API inputs. Existing stored raw
+definitions are not silently deleted or rewritten when validation rejects execution.
+
 ```yaml
 routines:
   - id: porch_scare           # required, unique, matched case-insensitively

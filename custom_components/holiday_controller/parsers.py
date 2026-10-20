@@ -121,6 +121,20 @@ def _validated_date_rule(rule: DateRule) -> DateRule:
         )
     if rule.type == "relative" and (rule.month is None or rule.day is None):
         raise ValueError("relative date rule needs 'month' and 'day'")
+    try:
+        if rule.type == "span":
+            date(2001, rule.from_month, rule.from_day)
+            date(2001, rule.to_month, rule.to_day)
+        elif rule.type == "nth_weekday":
+            date(2000, rule.month if rule.month is not None else 1, 1)
+            if not 1 <= rule.nth <= 5:
+                raise ValueError("nth must be between 1 and 5")
+        else:
+            date(2000, rule.month, rule.day)
+        if rule.offset_days is not None and not -366 <= rule.offset_days <= 366:
+            raise ValueError("offset_days must be between -366 and 366")
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError(f"Invalid date rule: {err}") from err
     return rule
 
 
@@ -128,6 +142,8 @@ def _as_int(value: Any, label: str) -> int:
     if isinstance(value, bool):
         raise ValueError(f"{label} must be a number, got {value!r}")
     try:
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError("whole number required")
         return int(value)
     except (TypeError, ValueError, OverflowError) as err:
         raise ValueError(f"{label} must be a number, got {value!r}") from err
@@ -309,6 +325,9 @@ def canonical_routine(raw: Mapping[str, Any]) -> dict[str, Any]:
     the canonical keys the parser reads.
     """
     routine = routine_from_dict(raw)
+    from .validation import validate_steps
+
+    validate_steps(routine.steps)
 
     condition = raw.get("condition")
     if condition is None:
@@ -502,10 +521,14 @@ def parse_stored(
     errors: list[str] = []
 
     seen_holidays: set[str] = set()
-    for index, item in enumerate(stored.get("holidays") or []):
+    raw_holidays = stored.get("holidays") or []
+    if not isinstance(raw_holidays, list):
+        errors.append("holidays must be a list")
+        raw_holidays = []
+    for index, item in enumerate(raw_holidays):
         try:
             holiday = holiday_from_dict(item)
-        except ValueError as err:
+        except (TypeError, ValueError, OverflowError) as err:
             errors.append(f"holidays[{index}]: {err}")
             continue
         if holiday.id in seen_holidays:
@@ -515,10 +538,14 @@ def parse_stored(
         holidays.append(holiday)
 
     seen_routines: set[str] = set()
-    for index, item in enumerate(stored.get("routines") or []):
+    raw_routines = stored.get("routines") or []
+    if not isinstance(raw_routines, list):
+        errors.append("routines must be a list")
+        raw_routines = []
+    for index, item in enumerate(raw_routines):
         try:
             routine = routine_from_dict(item)
-        except ValueError as err:
+        except (TypeError, ValueError, OverflowError) as err:
             errors.append(f"routines[{index}]: {err}")
             continue
         if routine.id in seen_routines:

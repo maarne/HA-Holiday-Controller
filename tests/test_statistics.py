@@ -93,9 +93,16 @@ async def test_success_lifecycle_context_sensors_and_api(hass):
 async def test_failure_has_correlated_terminal_events_without_sensitive_arguments(hass):
     secret = "secret-audio-url-token"
     raw = dict(
-        ROUTINE, actions=[{"turn_on": {"entity_id": "light.qa", "color": secret}}]
+        ROUTINE, actions=[{"turn_on": {"entity_id": "light.qa", "color": "red"}}]
     )
     _, engine, events = await setup(hass, [raw])
+
+    # Invalid colors now fail preflight; a real device failure still exercises
+    # terminal-event correlation and redaction after execution has started.
+    async def fail_device(_call):
+        raise ValueError(secret)
+
+    hass.services.async_register("light", "turn_on", fail_device)
     job = await async_execute_routine(hass, "scare")
     await job.task
     await hass.async_block_till_done()

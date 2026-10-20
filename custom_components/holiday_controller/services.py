@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from functools import wraps
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.trigger import async_validate_trigger_config
 
@@ -17,6 +19,12 @@ from .actions.fades import spec_from_dict as fade_spec_from_dict
 from .actions.sequence import OVERLAP_POLICIES, steps_from_list
 from .actions.sound import spec_from_dict as sound_spec_from_dict
 from .audio_services import get_catalog
+from .authorization import (
+    ACTION_CONTEXT,
+    affected_targets,
+    async_authorizer,
+    step_targets,
+)
 from .const import (
     DATA_COORDINATOR,
     DOMAIN,
@@ -50,6 +58,7 @@ from .preview import holiday_preview
 from .progress import action_revision, job_snapshot
 from .runtime import async_execute_routine, ensure_enabled, get_coordinator, get_engine
 from .triggers import normalize_triggers
+from .validation import finite, targets, validate_steps
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,6 +156,79 @@ SAVE_HOLIDAY_SCHEMA = vol.Schema({vol.Required("holiday"): dict})
 DELETE_HOLIDAY_SCHEMA = vol.Schema({vol.Required("holiday_id"): cv.string})
 
 
+def secure_action(handler):
+    """Authorize the complete effect set before any mutation or interruption."""
+
+    @wraps(handler)
+    async def secured(call):
+        engine = get_engine(call.hass)
+        check = await async_authorizer(call.hass, call.context)
+        service = call.service
+        try:
+            if service in ("fade", "play_sound", "run_sequence"):
+                data = get_coordinator(call.hass).data or {}
+                raw = (
+                    call.data["steps"]
+                    if service == "run_sequence"
+                    else [{service: dict(call.data)}]
+                )
+                steps = validate_steps(
+                    prepare_steps(
+                        steps_from_list(raw), data, engine.sound.default_players
+                    ),
+                    resolved=True,
+                    default_interval=engine.fades.default_interval,
+                )
+                check(
+                    affected_targets(
+                        engine,
+                        step_targets(call.hass, steps),
+                        interrupt=service == "fade"
+                        or call.data.get("policy", "interrupt") == "interrupt",
+                    )
+                )
+            elif service in ("stop", "stop_sound", "set_volume"):
+                requested = call.data.get("entity_id")
+                if service != "stop":
+                    targets(requested, "media_player")
+                if service == "set_volume":
+                    finite(call.data["volume_level"], "Volume", 0, 1)
+                touched = set(requested or [])
+                if service == "stop":
+                    for job in engine.sequences.jobs:
+                        if requested is None or job.targets & touched:
+                            touched.update(job.targets)
+                    for job in engine.fades.jobs:
+                        if requested is None or set(job.spec.targets) & touched:
+                            touched.update(job.spec.targets)
+                check(touched)
+            else:
+                coordinator = get_coordinator(call.hass)
+                domain = "select" if service == "set_override" else "number"
+                records = er.async_entries_for_config_entry(
+                    er.async_get(call.hass), coordinator.config_entry.entry_id
+                )
+                controlled = {r.entity_id for r in records if r.domain == domain}
+                controlled.update(engine.sound.managed_players)
+                if call.data.get("mode") == "force_off":
+                    controlled.update(engine.managed_lights)
+                    for job in engine.sequences.jobs:
+                        controlled.update(job.targets)
+                    for job in engine.fades.jobs:
+                        controlled.update(job.spec.targets)
+                check(controlled)
+        except (TypeError, ValueError, OverflowError) as err:
+            raise ServiceValidationError(str(err)) from err
+        token = ACTION_CONTEXT.set(call.context)
+        try:
+            return await handler(call)
+        finally:
+            ACTION_CONTEXT.reset(token)
+
+    return secured
+
+
+@secure_action
 async def _async_handle_fade(call: ServiceCall) -> None:
     """Handle the fade service call."""
     engine = get_engine(call.hass)
@@ -162,6 +244,7 @@ async def _async_handle_fade(call: ServiceCall) -> None:
     engine.fades.start(spec)
 
 
+@secure_action
 async def _async_handle_play_sound(call: ServiceCall) -> None:
     """Handle the play_sound service call."""
     engine = get_engine(call.hass)
@@ -182,12 +265,14 @@ async def _async_handle_play_sound(call: ServiceCall) -> None:
     )
 
 
+@secure_action
 async def _async_handle_stop_sound(call: ServiceCall) -> None:
     """Handle the stop_sound service call."""
     engine = get_engine(call.hass)
     await engine.sound.async_stop(list(call.data["entity_id"]))
 
 
+@secure_action
 async def _async_handle_set_volume(call: ServiceCall) -> None:
     """Handle the set_volume service call."""
     engine = get_engine(call.hass)
@@ -196,6 +281,7 @@ async def _async_handle_set_volume(call: ServiceCall) -> None:
     )
 
 
+@secure_action
 async def _async_handle_stop(call: ServiceCall) -> None:
     """Handle the stop service call (cancel fades and sequences)."""
     engine = get_engine(call.hass)
@@ -216,6 +302,7 @@ async def _async_handle_run_routine(call: ServiceCall) -> None:
     )
 
 
+@secure_action
 async def _async_handle_run_sequence(call: ServiceCall) -> None:
     """Run an ad-hoc sequence of action steps (no stored routine)."""
     engine = get_engine(call.hass)
@@ -224,7 +311,11 @@ async def _async_handle_run_sequence(call: ServiceCall) -> None:
     data = coordinator.data or {}
     try:
         steps = steps_from_list(list(call.data["steps"]))
-        prepared = prepare_steps(steps, data, engine.sound.default_players)
+        prepared = validate_steps(
+            prepare_steps(steps, data, engine.sound.default_players),
+            resolved=True,
+            default_interval=engine.fades.default_interval,
+        )
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
     job = engine.sequences.start(
@@ -421,6 +512,7 @@ async def _async_handle_delete_holiday(call: ServiceCall) -> dict[str, Any]:
     return {"deleted": holiday_id}
 
 
+@secure_action
 async def _async_handle_controls(call: ServiceCall) -> None:
     try:
         if call.service == "set_override":

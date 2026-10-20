@@ -40,6 +40,10 @@ class SequenceStep:
 
 def steps_from_list(raw_steps: list[Any]) -> list[SequenceStep]:
     """Parse README-style single-key step dicts into SequenceSteps."""
+    from ..validation import MAX_STEPS
+
+    if len(raw_steps) > MAX_STEPS:
+        raise ValueError(f"Use at most {MAX_STEPS} action steps")
     steps: list[SequenceStep] = []
     for raw in raw_steps:
         if not isinstance(raw, dict) or len(raw) != 1:
@@ -230,6 +234,8 @@ class SequenceRunner:
                 job.step_index = index
                 job.step_started = monotonic()
                 await self._async_run_step(job, step)
+                if job.cancel_reason is not None or asyncio.current_task().cancelling():
+                    raise asyncio.CancelledError()
                 job.completed_steps = index + 1
             job.status = "done"
             _LOGGER.debug("Sequence %s done", job.key)
