@@ -19,20 +19,28 @@ class Node {
     this.textContent = "";
     this.className = "";
   }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) {
+    for (const child of children) {
+      if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(node => node !== child);
+      child.parentNode = this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...children) { for (const child of this.children) child.parentNode = null; this.children = []; this.append(...children); }
   replaceChild(newChild, oldChild) {
     const index = this.children.indexOf(oldChild);
     if (index >= 0) this.children[index] = newChild;
+    oldChild.parentNode = null; newChild.parentNode = this;
   }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
   pause() { this.paused = true; }
   load() {}
   play() { this.paused = false; return Promise.resolve(); }
   addEventListener(name, callback) { this.listeners[name] = callback; }
-  attachShadow() { return this.shadowRoot = new Node("shadow-root"); }
-  querySelectorAll(selector) { return descendants(this).slice(1).filter(node => selector.split(",").map(s => s.trim()).includes(node.tagName)); }
+  attachShadow() { this.shadowRoot = new Node("shadow-root"); this.shadowRoot.host = this; return this.shadowRoot; }
+  querySelectorAll(selector) { return descendants(this).slice(1).filter(node => selector === "*" || selector.split(",").map(s => s.trim()).includes(node.tagName)); }
   focus() { this.focused = true; }
 }
 
@@ -1077,4 +1085,85 @@ test("saving reveals a collapsed step with invalid required fields", async () =>
   panel._timelineCards[0].collapse.listeners.click();assert.equal(panel._timelineCards[0].body.hidden,true);
   assert.equal(await panel._save(),null);assert.equal(panel._timelineCards[0].body.hidden,false);
   assert.equal(fieldInput(panel,"Lights").focused,true);
+});
+
+test("tabs have labelled panels, roving keyboard focus and manual activation", async () => {
+  const {panel}=await setup();
+  for(const view of Object.keys(panel._tabs)){
+    const tab=panel._tabs[view],region=panel._viewPanels[view];
+    assert.equal(tab.tagName,"button");assert.equal(tab.attributes["aria-controls"],region.id);
+    assert.equal(region.attributes["aria-labelledby"],tab.id);
+    assert.equal(region.attributes.role,"tabpanel");assert.equal(region.hidden,view!=="routines");
+  }
+  let prevented=false;
+  panel._tabs.routines.listeners.keydown({key:"ArrowRight",preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);assert.equal(panel._tabs.holidays.focused,true);
+  assert.equal(panel._tabs.holidays.tabIndex,0);assert.equal(panel._tabs.routines.tabIndex,-1);
+  assert.equal(panel._view,"routines");
+  panel._tabs.holidays.listeners.keydown({key:"End",preventDefault(){}});assert.equal(panel._tabs.audio.tabIndex,0);
+  panel._hass.locale={direction:"rtl"};panel._tabs.audio.listeners.keydown({key:"ArrowRight",preventDefault(){}});
+  assert.equal(panel._tabs.palettes.tabIndex,0);
+  await panel._tabs.holidays.listeners.click();
+  assert.equal(panel._view,"holidays");assert.equal(panel._cols.parentNode,panel._viewPanels.holidays);
+  assert.equal(panel._viewPanels.routines.hidden,true);assert.equal(panel._viewPanels.holidays.hidden,false);
+});
+
+test("selector helpers carry hints/errors and JSON controls have unique labels", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  const cooldown=panel._fields.find(record=>record.field.key==="cooldown");
+  assert.match(cooldown.input.helper,/Minimum interval/);
+  panel._fieldError(cooldown,"Enter a finite number.");assert.match(cooldown.input.helper,/Minimum interval.*Enter a finite number/);
+  panel._fieldError(cooldown,"");assert.equal(cooldown.input.helper,cooldown.field.hint);
+  const ids=panel._fields.map(record=>record.input.id);assert.equal(new Set(ids).size,ids.length);assert.ok(ids.every(id=>id.startsWith(panel._uid)));
+  const toggle=descendants(panel._editor).filter(n=>n.textContent==="Edit as JSON").at(-1);
+  toggle.listeners.click();const area=descendants(panel._raw.actions).find(n=>n.tagName==="textarea");
+  assert.equal(area.attributes["aria-label"],"actions JSON");assert.equal(area._focusKey,"json:actions");
+  assert.equal(toggle.attributes["aria-controls"],area.id);assert.equal(area.focused,true);
+});
+
+test("timeline mutations restore step focus without stealing later user focus", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  panel._draft.actions=[{delay:1},{delay:2}];panel._renderEditor();await flush();
+  panel._move("actions",0,1);await flush();assert.equal(panel._timelineCards[1].heading.focused,true);
+  panel._duplicateStep(1);await flush();assert.equal(panel._timelineCards[2].heading.focused,true);
+  panel._timelineCards[0].heading.focused=false;panel._focusGeneration=99;let active="before";panel._deepActiveElement=()=>active;
+  const pending=panel._restoreEditorFocus({type:"step",index:0},99,"before");active="after";await pending;
+  assert.equal(panel._timelineCards[0].heading.focused,false);
+});
+
+test("focus capture uses shadow ancestry and stable field keys", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  const original=fieldInput(panel,"Name");const input={parentNode:{host:original},selectionStart:2,selectionEnd:3};
+  panel._deepActiveElement=()=>input;
+  const intent=panel._captureEditorFocus();assert.equal(intent.key,"field:Name");assert.equal(intent.start,2);
+  panel._renderEditor();await flush();assert.equal(fieldInput(panel,"Name").focused,true);
+});
+
+test("live announcements describe transitions, not elapsed/cooldown polls", async () => {
+  const {panel}=await setup();await panel._selectRoutine("motion");
+  const routine=panel._clone(panel._data.routines[0]);panel._data.routines=[routine];routine.jobs=[{run_id:"new",status:"running",step_index:0,step_kind:"turn_on",total_steps:1,completed_steps:0,step_elapsed:1}];
+  panel._renderRoutineLive();assert.match(panel._announcer.textContent,/Running step 1 of 1/);
+  let announcements=0;const announce=panel._announce.bind(panel);panel._announce=text=>{announcements++;announce(text);};
+  routine.jobs[0].step_elapsed=5;routine.cooldown_remaining=8;panel._renderRoutineLive();assert.equal(announcements,0);
+  routine.jobs=[];routine.statistics={last_status:"done",last_finished_run_id:"new"};panel._renderRoutineLive();
+  assert.equal(announcements,1);assert.match(panel._announcer.textContent,/Latest outcome: completed/);
+});
+
+test("swatches have text equivalents and animation pauses on focus or motion/visibility changes", async () => {
+  const {panel,window,document}=await setup();let motionListener,removed=false,visibility;
+  window.matchMedia=()=>({matches:false,addEventListener(_name,callback){motionListener=callback;},removeEventListener(){removed=true;}});
+  document.addEventListener=(_name,callback)=>{visibility=callback;};document.removeEventListener=()=>{};
+  panel.connectedCallback();await panel._switchView("palettes");await panel._selectRoutine("spooky");
+  assert.match(descendants(panel._swatches([[255,0,0]])).map(n=>n.textContent).join(" "),/#ff0000/);
+  assert.equal(panel._scrubber._focusKey,"simulation-progress");
+  panel._animationFrame=42;motionListener({matches:true});assert.equal(panel._animationFrame,undefined);assert.match(panel._announcer.textContent,/reduced motion/);
+  panel._animationFrame=43;document.hidden=true;visibility();assert.equal(panel._animationFrame,undefined);
+  panel.disconnectedCallback();assert.equal(removed,true);
+});
+
+test("panel styles retain container reflow, readable targets and motion/forced-color fallbacks", async () => {
+  const {panel}=await setup();const css=panel.shadowRoot.children.find(node=>node.tagName==="style").textContent;
+  assert.match(css,/@container holiday-panel \(max-width:820px\)/);
+  assert.match(css,/minmax\(0, 1fr\)/);assert.match(css,/min-height:44px/);assert.match(css,/min-width:44px/);
+  assert.match(css,/prefers-reduced-motion:reduce/);assert.match(css,/forced-colors:active/);
 });

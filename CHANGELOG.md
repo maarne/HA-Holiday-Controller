@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Responsive/accessibility finishing pass** — container-based sidebar/card layouts,
+  wrapping controls and long labels, 44px custom targets, visible themed focus,
+  labelled tab panels with manual keyboard activation, editor/timeline/JSON focus
+  restoration, described dialogs and native-selector helper forwarding. Textual color
+  equivalents, transition-only live announcements, reduced-motion/visibility pausing,
+  and dashboard routine buttons that retain identity through live updates. See
+  `docs/accessibility.md` for verification and native HA/browser limitations.
 - **Visual routine timeline** — numbered action cards, icons/target/duration summaries,
   drag/drop plus keyboard/touch reorder controls, deep duplication and collapsible
   fields. Structural edits preserve JSON and undo history; invalid collapsed steps

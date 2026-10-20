@@ -7,6 +7,8 @@ the integration's service API. No separate server or frontend installation is ne
 See [Overview and studio](studio.md) for the palette simulator and audio browser.
 The Routines editor now has a numbered draggable timeline, live step/cooldown feedback
 and safe guided starters. See [Timeline and templates](timeline.md).
+For keyboard shortcuts, focus behavior, narrow layouts and motion preferences, see
+[Responsive layout and accessibility](accessibility.md).
 
 ## Home Assistant controls
 

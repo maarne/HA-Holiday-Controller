@@ -18,6 +18,7 @@ class Node {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  focus() { this.focused = true; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
   dispatchEvent(event) { this.lastEvent = event; return this.listeners[event.type]?.(event); }
   attachShadow() { return this.shadowRoot = new Node("shadow-root"); }
@@ -85,6 +86,37 @@ test("renders upcoming countdown and no-routine state", () => {
   assert.equal(card._status.textContent, "Upcoming: Halloween");
   assert.ok(card._detail.textContent.includes("In 2 days"));
   assert.equal(card._routines.children[0].textContent, "No routines configured.");
+});
+
+test("routine buttons retain identity and focus across busy and pending updates", async () => {
+  const {card}=setup();const original=card._routines.children[0];
+  card.shadowRoot.activeElement=original;
+  card.hass={...card._hass,states:{"sensor.renamed_holiday":state({routines:[{id:"scare",name:"Porch scare",busy:true}]})}};
+  assert.equal(card._routines.children[0],original);assert.match(original.textContent,/running/);
+  await original.listeners.click();assert.equal(card._routines.children[0],original);
+  assert.match(card._feedback.textContent,/Conditions, cooldown/);
+});
+
+test("override and routine groups have names and volume has a spoken percentage", () => {
+  const {card}=setup();
+  assert.equal(card._routines.attributes.role,"group");assert.match(card._routines.attributes["aria-label"],/real devices/);
+  assert.equal(card._volume.attributes["aria-valuetext"],"80 percent");
+  card._volume.value="42";card._volume.listeners.input();assert.equal(card._volume.attributes["aria-valuetext"],"42 percent");
+  assert.equal(card._error.hidden,true);
+});
+
+test("unchanged status is not repeatedly written to its live region", () => {
+  const {card}=setup();let writes=0;let text=card._status.textContent;
+  Object.defineProperty(card._status,"textContent",{get:()=>text,set:value=>{writes++;text=value;}});
+  card._render();card._render();assert.equal(writes,0);
+  card.hass={...card._hass,states:{"sensor.renamed_holiday":state({override_mode:"force_off"})}};
+  assert.equal(writes,1);assert.match(text,/Forced off/);
+});
+
+test("card layout responds to the card container rather than the browser viewport", () => {
+  const {card}=setup();const css=card.shadowRoot.children[0].textContent;
+  assert.match(css,/container:holiday-card \/ inline-size/);assert.match(css,/@container holiday-card \(max-width:360px\)/);
+  assert.match(css,/min-height:44px/);assert.match(css,/prefers-reduced-motion:reduce/);
 });
 
 test("calls public APIs without bypassing routine conditions", async () => {

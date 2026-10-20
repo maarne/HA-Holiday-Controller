@@ -3,6 +3,7 @@
  * integration's holiday/routine management and run_routine actions. Interactive
  * saves validate before persisting to the same store used by YAML import. */
 const DOMAIN = "holiday_controller";
+let panelIdentity = 0;
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag === "button" ? "ha-button" : tag);
@@ -176,6 +177,8 @@ class HolidayPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this._uid = `holiday-panel-${++panelIdentity}`;
+    this._fieldIdentity = 0;
     this._hass = null;
     this._data = { routines: [], holidays: [], palettes: [], audio: [], policies: ["interrupt", "skip", "queue"] };
     this._draft = null;
@@ -205,6 +208,13 @@ class HolidayPanel extends HTMLElement {
     this._collapsedActions = new Set();
     this._timelineCards = [];
     this._wizard = null;
+    this._motionChanged = event => {
+      if (event.matches) {
+        this._stopSimulation();
+        this._announce("Simulation paused because reduced motion was enabled. Use the progress slider for a static preview.");
+      }
+    };
+    this._visibilityChanged = () => { if (document.hidden) this._stopSimulation(); };
     this._beforeUnload = event => {
       if (this._dirty()) { event.preventDefault(); event.returnValue = ""; }
     };
@@ -213,6 +223,9 @@ class HolidayPanel extends HTMLElement {
   connectedCallback() {
     window.addEventListener("beforeunload", this._beforeUnload);
     this._liveStopped = false;
+    this._motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    this._motionQuery?.addEventListener?.("change", this._motionChanged);
+    document.addEventListener?.("visibilitychange", this._visibilityChanged);
     if (this._built) this._scheduleLive();
   }
 
@@ -227,6 +240,8 @@ class HolidayPanel extends HTMLElement {
     clearTimeout(this._liveTimer);
     this._liveStopped = true;
     this._liveGeneration++;
+    this._motionQuery?.removeEventListener?.("change", this._motionChanged);
+    document.removeEventListener?.("visibilitychange", this._visibilityChanged);
   }
 
   set hass(hass) {
@@ -256,24 +271,27 @@ class HolidayPanel extends HTMLElement {
     this._built = true;
     const style = el("style");
     style.textContent = `
-      :host { display:block; height:100%; overflow:auto; background: var(--primary-background-color, #fafafa); color: var(--primary-text-color); }
-      .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
-      .cols { display:grid; grid-template-columns: 300px 1fr; gap: 16px; align-items:start; }
+      :host { display:block; height:100%; overflow:auto; container:holiday-panel / inline-size; background:var(--primary-background-color, #fafafa); color:var(--primary-text-color); font-size:1rem; line-height:1.5; }
+      *, *::before, *::after { box-sizing:border-box; }
+      .wrap { position:relative; max-width:1100px; margin:0 auto; padding:clamp(12px, 2cqi, 24px); }
+      .cols { display:grid; grid-template-columns:minmax(240px, 280px) minmax(0, 1fr); gap:16px; align-items:start; }
       .cols > * { min-width:0; }
-      @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
-      .card { background: var(--card-background-color, #fff); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.12)); }
+      .card { background:var(--card-background-color, #fff); border:1px solid var(--divider-color, #ddd); border-radius:var(--ha-card-border-radius, 12px); padding:16px; box-shadow:var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.12)); }
       h1 { font-size: 1.4rem; margin: 0 0 12px; font-weight: 600; }
-      h2 { font-size: 1rem; margin: 18px 0 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--secondary-text-color); }
+      h2, h3, h4 { margin:20px 0 10px; font-size:1.0625rem; font-weight:600; line-height:1.4; overflow-wrap:anywhere; }
+      h4 { font-size:1rem; }
+      .editor-title { margin-top:0; }
       label { display:block; font-size: .85rem; color: var(--secondary-text-color); margin: 10px 0 4px; }
       input, select, textarea, button { font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color, #f2f2f2); border: 1px solid var(--divider-color, #ddd); border-radius: 8px; padding: 8px; box-sizing: border-box; }
-      input, select, textarea { width: 100%; }
+      input, select, textarea { width:100%; max-width:100%; min-width:0; min-height:44px; font-size:max(1rem, 16px); }
       input[type="checkbox"] { width: auto; }
-      textarea { min-height: 90px; font-family: ui-monospace, monospace; font-size: .85rem; }
+      textarea { min-height:120px; resize:vertical; font-family:ui-monospace, monospace; line-height:1.5; }
       button { cursor: pointer; }
       button.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
       button.danger { color: var(--error-color, #b00020); }
       button:disabled { opacity: .5; cursor: default; }
-      button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+      button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [tabindex="-1"]:focus-visible { outline:3px solid var(--primary-text-color); outline-offset:3px; }
+      ha-selector:focus-within { outline:2px solid var(--primary-text-color); outline-offset:2px; border-radius:6px; }
       .row { display:flex; gap:8px; flex-wrap:wrap; }
       .row > * { flex: 1 1 140px; }
       .item { border: 1px solid var(--divider-color, #ddd); border-radius: 10px; padding: 12px; margin: 10px 0; }
@@ -281,45 +299,51 @@ class HolidayPanel extends HTMLElement {
       .item-head .field { flex:1 1 160px; min-width:0; }
       .routine-btn { display:block; width:100%; text-align:left; margin: 4px 0; }
       .routine-btn::part(base) { width:100%; justify-content:flex-start; }
-      .muted { color: var(--secondary-text-color); font-size: .85rem; }
-      .hint { color: var(--secondary-text-color); font-size: .78rem; margin: 2px 0 0; }
+      .muted { color:var(--secondary-text-color); font-size:.9375rem; }
+      .hint { color:var(--secondary-text-color); font-size:.875rem; margin:4px 0 0; }
       .msg { margin: 12px 0; padding: 10px; border-radius: 8px; background: var(--secondary-background-color, #eee); }
-      .msg.error { background: color-mix(in srgb, var(--error-color, #b00020) 15%, transparent); color: var(--error-color, #b00020); }
+      .msg.error { border-inline-start:4px solid var(--error-color, #b00020); color:var(--primary-text-color); }
       .toolbar { display:flex; gap:8px; flex-wrap:wrap; margin-top: 16px; }
       .spacer { flex: 1 1 auto; }
       .empty { padding: 24px; text-align:center; color: var(--secondary-text-color); }
-      ha-selector { display:block; width:100%; }
+      ha-selector { display:block; width:100%; max-width:100%; min-width:0; --secondary-text-color:var(--primary-text-color); --ha-color-text-secondary:var(--primary-text-color); }
       .field { margin:12px 0; }
       .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-      ha-button { --ha-button-border-radius: 8px; }
-      ha-button.danger { --ha-color-primary-60: var(--error-color); color:var(--error-color); }
+      ha-button { --ha-button-border-radius:8px; max-width:100%; min-width:44px; min-height:44px; }
+      ha-button::part(base) { min-width:44px; min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; color:var(--primary-text-color); background:var(--card-background-color, #fff); border:1px solid var(--divider-color); }
+      ha-button::part(label) { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+      ha-button.primary::part(base) { border:2px solid var(--primary-color); font-weight:600; }
+      ha-button.danger::part(base) { border-color:var(--error-color, #b00020); color:var(--primary-text-color); }
+      ha-button[aria-pressed="true"]::part(base) { background:var(--secondary-background-color); border-inline-start:4px solid var(--primary-color); }
+      ha-button:focus-within::part(base) { outline:3px solid var(--primary-text-color); outline-offset:3px; }
       .edit-state { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
       .edit-state .status { flex:1; font-size:.85rem; color:var(--secondary-text-color); }
-      .edit-state .dirty { color:var(--warning-color, #a66b00); }
-      .field-error { color:var(--error-color); font-size:.85rem; margin:4px 0; }
+      .edit-state .dirty { color:var(--primary-text-color); font-weight:600; }
+      .field-error { color:var(--primary-text-color); border-inline-start:3px solid var(--error-color, #b00020); padding-inline-start:8px; font-size:.9375rem; margin:6px 0; }
       .preview { border:1px solid var(--divider-color); border-radius:12px; padding:16px; margin:12px 0; background:var(--secondary-background-color); }
       .preview h3 { margin:0 0 10px; }
       .badge { display:inline-block; border-radius:20px; padding:4px 10px; background:var(--card-background-color); font-size:.8rem; margin-bottom:8px; }
-      dialog { max-width:440px; width:calc(100% - 64px); border:0; border-radius:var(--ha-card-border-radius, 16px); padding:24px; background:var(--card-background-color); color:var(--primary-text-color); }
+      dialog { max-width:480px; width:calc(100% - 24px); max-height:calc(100dvh - 24px); overflow:auto; border:1px solid var(--divider-color); border-radius:var(--ha-card-border-radius, 16px); padding:20px; background:var(--card-background-color); color:var(--primary-text-color); }
       dialog::backdrop { background:rgba(0,0,0,.45); }
       dialog h2 { margin-top:0; text-transform:none; color:var(--primary-text-color); }
       .msg { overflow-wrap:anywhere; }
       [hidden] { display:none !important; }
       .dashboard { margin-top:16px; }
-      .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+      .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap:12px; }
       .metric { padding:16px; border:1px solid var(--divider-color); border-radius:12px; overflow-wrap:anywhere; }
       .metric strong { display:block; font-size:1.2rem; margin:8px 0; }
       .activity { list-style:none; padding:0; }
       .activity li { padding:10px 0; border-bottom:1px solid var(--divider-color); }
       .swatches { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
       .swatch { width:32px; height:32px; border:1px solid var(--divider-color); border-radius:8px; }
+      .color-chip { display:inline-flex; flex-direction:column; align-items:center; gap:4px; font-size:.875rem; }
       .gradient { height:40px; border-radius:10px; border:1px solid var(--divider-color); margin:12px 0; }
       .simulation { background:#101010; border-radius:12px; padding:20px; text-align:center; }
       .simulation-light { width:100px; height:100px; border-radius:50%; margin:auto; border:1px solid #888; }
       .simulation-caption { color:#fff; }
       .color-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
       .color-row .field { flex:1 1 150px; }
-      input[type=color] { width:48px; height:40px; padding:2px; }
+      input[type=color] { width:48px; height:48px; padding:2px; }
       audio { width:100%; min-width:0; margin:8px 0; }
       .audio-card { padding:12px 0; border-bottom:1px solid var(--divider-color); overflow-wrap:anywhere; }
       .drop-zone { padding:14px; margin:10px 0; border:2px dashed var(--divider-color); border-radius:12px; }
@@ -334,26 +358,47 @@ class HolidayPanel extends HTMLElement {
       .timeline-card[data-completed="true"] { background:color-mix(in srgb,var(--success-color,#4caf50) 10%,transparent); }
       .live-run { padding:12px; border:1px solid var(--divider-color); border-radius:10px; margin:8px 0; }
       progress { width:100%; height:14px; accent-color:var(--primary-color); }
-      .template-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+      .template-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 210px),1fr)); gap:12px; }
       .template { border:1px solid var(--divider-color); border-radius:12px; padding:14px; }
       .template h3 { margin:8px 0; }
       .notice { border-left:3px solid var(--warning-color,#e6a000); padding:10px; margin:12px 0; }
+      p, strong, .status, .step-title, .template, .field, .live-run { min-width:0; overflow-wrap:anywhere; }
+      .tabs { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
+      .tabs button { flex:1 1 120px; min-height:44px; padding:10px 14px; background:var(--card-background-color); color:var(--primary-text-color); border:1px solid var(--divider-color); }
+      .tabs button[aria-selected="true"] { border-bottom:4px solid var(--primary-color); font-weight:700; }
+      summary { min-height:44px; cursor:pointer; padding:8px 0; }
+      .skip-link { position:absolute; inset-inline-start:12px; top:0; padding:12px; background:var(--card-background-color); color:var(--primary-text-color); z-index:5; transform:translateY(-150%); }
+      .skip-link:focus { transform:none; }
+      .tabpanel:focus-visible { outline:3px solid var(--primary-text-color); outline-offset:-3px; }
+      @container holiday-panel (max-width:820px) { .cols { grid-template-columns:minmax(0, 1fr); } .card { padding:12px; } .row > * { flex-basis:120px; } }
+      @container holiday-panel (max-width:420px) { .wrap { padding:12px; } .tabs { gap:6px; } .tabs button { flex-basis:90px; } .item { padding:10px; } .timeline { padding-inline-start:14px; } .timeline-card::before { left:-21px; } .toolbar > ha-button { flex:1 1 120px; } }
+      @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } ha-button::part(base) { transition:none !important; } }
+      @media (forced-colors:active) { .card, .item, .preview, .metric, .template { border:1px solid CanvasText; } .tabs button[aria-selected="true"], .timeline-card[data-running="true"] { border:3px solid Highlight; } .swatch, .gradient, .simulation-light { forced-color-adjust:none; } }
     `;
     const wrap = el("div", undefined, "wrap");
+    const skip = el("a", "Skip to current section", "skip-link");
+    skip.href = `#${this._uid}-overview`;
+    skip.addEventListener("click", event => { event.preventDefault(); this._focusControl(this._viewPanels[this._view]); });
+    wrap.append(skip);
     this._title = el("h1", "Holiday Controller");
     wrap.append(this._title);
-    const tabs = el("div", undefined, "row");
+    const tabs = el("div", undefined, "tabs");
     tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "Controller editors");
+    tabs.setAttribute("aria-label", "Controller sections");
     this._tabs = {};
     for (const view of ["overview", "routines", "holidays", "palettes", "audio"]) {
-      const button = el("button", view[0].toUpperCase() + view.slice(1));
+      const button = document.createElement("button");
+      button.textContent = view[0].toUpperCase() + view.slice(1);
+      button.id = `${this._uid}-tab-${view}`;
       button.type = "button";
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(view === this._view));
+      button.setAttribute("aria-controls", `${this._uid}-${view}`);
+      button.tabIndex = view === this._view ? 0 : -1;
       button.className = view === this._view ? "primary" : "";
       button.appearance = view === this._view ? "accent" : "plain";
       button.addEventListener("click", () => this._switchView(view));
+      button.addEventListener("keydown", event => this._tabKeydown(event, view));
       this._tabs[view] = button;
       tabs.append(button);
     }
@@ -363,8 +408,29 @@ class HolidayPanel extends HTMLElement {
     this._msg.setAttribute("role", "status");
     this._msg.setAttribute("aria-live", "polite");
     wrap.append(this._msg);
+    this._announcer = el("div", undefined, "sr-only");
+    this._announcer.setAttribute("role", "status");
+    this._announcer.setAttribute("aria-live", "polite");
+    this._announcer.setAttribute("aria-atomic", "true");
+    wrap.append(this._announcer);
+    this._viewPanels = {};
+    for (const view of Object.keys(this._tabs)) {
+      const panel = el("section", undefined, "tabpanel");
+      panel.id = `${this._uid}-${view}`;
+      panel.tabIndex = -1;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", this._tabs[view].id);
+      panel.hidden = view !== this._view;
+      this._viewPanels[view] = panel;
+      wrap.append(panel);
+    }
     const cols = el("div", undefined, "cols");
-    const left = el("div", undefined, "card");
+    const left = el("aside", undefined, "card");
+    const listTitle = el("h2", "Saved items", "editor-title");
+    listTitle.id = `${this._uid}-list-title`;
+    left.setAttribute("aria-labelledby", listTitle.id);
+    this._listTitle = listTitle;
+    left.append(listTitle);
     this._newBtn = el("button", "＋ New routine", "primary");
     this._newBtn.type = "button";
     this._newBtn.addEventListener("click", () => this._view === "audio" ? this._fileInput.click() : this._view === "palettes" ? this._newPalette() : this._view === "holidays" ? this._newHoliday() : this._newRoutine());
@@ -399,14 +465,17 @@ class HolidayPanel extends HTMLElement {
     drop.addEventListener("dragover", event => { event.preventDefault(); });
     drop.addEventListener("drop", event => { event.preventDefault(); if (this._view === "audio") this._uploadAudio([...event.dataTransfer.files]); });
     this._audioTools.append(search, drop, this._fileInput);
-    left.append(this._newBtn, refresh, this._audioTools, this._list);
-    this._editor = el("div", undefined, "card");
+    const jump = el("button", "Jump to editor");
+    jump.addEventListener("click", () => this._focusEditor());
+    left.append(this._newBtn, refresh, jump, this._audioTools, this._list);
+    this._editor = el("section", undefined, "card");
+    this._editor.setAttribute("aria-labelledby", `${this._uid}-editor-title`);
     cols.append(left, this._editor);
     this._cols = cols;
     this._overview = el("section", undefined, "dashboard card");
     this._overview.setAttribute("aria-label", "Controller overview");
-    wrap.append(this._overview);
-    wrap.append(cols);
+    this._viewPanels.overview.append(this._overview);
+    this._viewPanels.routines.append(cols);
     this.shadowRoot.append(style, wrap);
     this._editor.addEventListener("keydown", event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -479,6 +548,78 @@ class HolidayPanel extends HTMLElement {
     return this._view === "palettes" ? left === right : String(left ?? "").toLowerCase() === String(right ?? "").toLowerCase();
   }
 
+  _setText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  _announce(text) {
+    if (!document.hidden) this._setText(this._announcer, text);
+  }
+
+  _tabKeydown(event, view) {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(event.key) || this._pending || this._loading) return;
+    event.preventDefault();
+    const views = Object.keys(this._tabs);
+    const rtl = this._hass?.locale?.direction === "rtl" || this._hass?.locale?.isRTL;
+    let index = views.indexOf(view);
+    if (event.key === "Home") index = 0;
+    else if (event.key === "End") index = views.length - 1;
+    else index = (index + (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1) + views.length) % views.length;
+    for (const [key, button] of Object.entries(this._tabs)) button.tabIndex = key === views[index] ? 0 : -1;
+    this._focusControl(this._tabs[views[index]]);
+    // Manual activation: arrows never discard a draft or trigger a modal.
+    // Native Enter/Space activates the focused tab.
+  }
+
+  _syncPanels() {
+    for (const [view, panel] of Object.entries(this._viewPanels)) panel.hidden = view !== this._view;
+    if (this._view !== "overview" && this._cols.parentNode !== this._viewPanels[this._view]) this._viewPanels[this._view].append(this._cols);
+  }
+
+  _deepActiveElement() {
+    let node = document.activeElement;
+    while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+    return node;
+  }
+
+  _parent(node) { return node?.parentNode || node?.host || null; }
+
+  _captureEditorFocus() {
+    const active = this._deepActiveElement();
+    let node = active;
+    let key = null;
+    while (node && node !== this._editor) {
+      key = node._focusKey || key;
+      if (!key && (node.tagName?.toLowerCase() === "ha-button" || node.tagName?.toLowerCase() === "button")) key = `button:${node.getAttribute?.("aria-label") || node.textContent}`;
+      node = this._parent(node);
+    }
+    if (!node) return null;
+    return { type: "key", key, start: active?.selectionStart, end: active?.selectionEnd };
+  }
+
+  async _restoreEditorFocus(intent, generation, anchor) {
+    await Promise.resolve();
+    if (generation !== this._focusGeneration || this._liveStopped) return;
+    let target;
+    if (intent.type === "step") target = this._timelineCards.find(step => step.index === intent.index)?.heading;
+    else if (intent.type === "field") target = this._fields.find(record => record.field.label === intent.label)?.input;
+    else if (intent.type === "key" && intent.key) target = [...this._editor.querySelectorAll("*")].find(node => node._focusKey === intent.key || (`button:${node.getAttribute?.("aria-label") || node.textContent}` === intent.key && ["ha-button", "button"].includes(node.tagName?.toLowerCase())));
+    target = target && !target.disabled ? target : this._editorHeading;
+    await target?.updateComplete;
+    if (generation !== this._focusGeneration || target?.isConnected === false) return;
+    if (this._deepActiveElement() !== anchor) return; // Never steal focus moved by the user.
+    const focused = this._focusControl(target);
+    if (intent.type === "key" && Number.isInteger(intent.start)) {
+      try { focused?.setSelectionRange?.(intent.start, intent.end); } catch (error) { /* Number/color fields do not have text selection. */ }
+    }
+  }
+
+  _focusEditor() {
+    this._focusControl(this._editorHeading);
+    this._editorHeading?.scrollIntoView?.({ block: "start", behavior: "instant" });
+  }
+
   async _switchView(view) {
     if (view === this._view) return;
     if (this._pending || this._loading) return;
@@ -496,10 +637,12 @@ class HolidayPanel extends HTMLElement {
     this._resetHistory(true);
     for (const [key, button] of Object.entries(this._tabs)) {
       button.setAttribute("aria-selected", String(key === view));
+      button.tabIndex = key === view ? 0 : -1;
       button.className = key === view ? "primary" : "";
       button.appearance = key === view ? "accent" : "plain";
     }
     this._newBtn.textContent = view === "audio" ? "Upload audio" : view === "palettes" ? "＋ New palette" : view === "holidays" ? "＋ New holiday" : "＋ New routine";
+    this._listTitle.textContent = `Saved ${view}`;
     this._setMessage(null);
     this._renderList();
     this._renderEditor();
@@ -515,6 +658,7 @@ class HolidayPanel extends HTMLElement {
     this._holidayRawArea = null;
     this._paletteMode = null;
     this._draft = { id: "", name: "", enabled: true, date: { type: "fixed", month: 10, day: 31 } };
+    this._focusIntent = { type: "heading" };
     this._resetHistory(false);
     this._renderList();
     this._renderEditor();
@@ -526,6 +670,7 @@ class HolidayPanel extends HTMLElement {
     this._wizard = null;
     this._raw = {};
     this._draft = { id: "", name: "", trigger: [], condition: [], actions: [], policy: "interrupt", cooldown: 0 };
+    this._focusIntent = { type: "heading" };
     this._resetHistory(false);
     this._renderList();
     this._renderEditor();
@@ -538,6 +683,7 @@ class HolidayPanel extends HTMLElement {
     this._selected = id;
     this._raw = {};
     this._applySelected();
+    this._focusIntent = { type: "heading" };
     this._renderList();
     this._renderEditor();
   }
@@ -550,9 +696,10 @@ class HolidayPanel extends HTMLElement {
     this._message = text ? { text, error } : null;
     if (!this._msg) return;
     this._msg.hidden = !text;
-    this._msg.textContent = text || "";
+    this._setText(this._msg, text || "");
     this._msg.className = error ? "msg error" : "msg";
     this._msg.setAttribute("role", error ? "alert" : "status");
+    this._msg.setAttribute("aria-live", error ? "assertive" : "polite");
   }
 
   /* Bounded whole-editor history includes unapplied/invalid JSON, not just the
@@ -589,7 +736,7 @@ class HolidayPanel extends HTMLElement {
 
   _updateEditState() {
     if (!this._editStatus) return;
-    this._editStatus.textContent = this._pending ? "Saving…" : this._dirty() ? "Unsaved changes" : "All changes saved";
+    this._setText(this._editStatus, this._pending ? "Saving…" : this._dirty() ? "Unsaved changes" : "All changes saved");
     this._editStatus.className = this._dirty() ? "status dirty" : "status";
     this._undoButton.disabled = this._pending || this._historyIndex <= 0;
     this._redoButton.disabled = this._pending || this._historyIndex >= this._history.length - 1;
@@ -634,17 +781,25 @@ class HolidayPanel extends HTMLElement {
     // Node tests/older embedded browsers retain the synchronous native fallback.
     if (!dialog.showModal) return Promise.resolve(window.confirm(message));
     return new Promise(resolve => {
+      const previous = this._deepActiveElement();
       this._dialog = dialog;
       const heading = el("h2", title);
-      heading.id = "confirmation-title";
+      heading.id = `${this._uid}-confirmation-title`;
       dialog.setAttribute("aria-labelledby", heading.id);
       const cancel = el("button", "Cancel");
       const accept = el("button", destructive ? "Delete" : "Discard changes", destructive ? "danger" : "primary");
       let confirmed = false;
       cancel.addEventListener("click", () => dialog.close());
       accept.addEventListener("click", () => { confirmed = true; dialog.close(); });
-      dialog.addEventListener("close", () => { dialog.remove(); this._dialog = null; resolve(confirmed); });
-      dialog.append(heading, el("p", message), cancel, accept);
+      dialog.addEventListener("close", () => {
+        dialog.remove(); this._dialog = null;
+        if (previous?.isConnected !== false && !previous?.disabled) this._focusControl(previous);
+        resolve(confirmed);
+      });
+      const description = el("p", message);
+      description.id = `${this._uid}-confirmation-description`;
+      dialog.setAttribute("aria-describedby", description.id);
+      dialog.append(heading, description, cancel, accept);
       this.shadowRoot.append(dialog);
       dialog.showModal();
       // HA buttons render asynchronously; calling focus before updateComplete
@@ -656,12 +811,16 @@ class HolidayPanel extends HTMLElement {
   }
 
   _focusControl(control) {
+    if (!control || control.disabled || control.isConnected === false) return null;
     const focus = node => {
-      if (node.shadowRoot) for (const child of node.shadowRoot.querySelectorAll("*")) if (focus(child)) return true;
-      if (node.matches?.("input, textarea, button, select, [tabindex='0']") && !node.disabled) { node.focus(); return true; }
-      return false;
+      if (node.shadowRoot) for (const child of node.shadowRoot.querySelectorAll("*")) { const found = focus(child); if (found) return found; }
+      if (node.matches?.("input, textarea, button, select, [tabindex='0'], [tabindex='-1']") && !node.disabled && !node.hidden && node.type !== "hidden") { node.focus(); return node; }
+      return null;
     };
-    if (!focus(control)) control.focus?.();
+    const focused = focus(control);
+    if (focused) return focused;
+    control.focus?.();
+    return control;
   }
 
   /* --------------------------------------------------------------- render */
@@ -692,6 +851,15 @@ class HolidayPanel extends HTMLElement {
   }
 
   _renderEditor() {
+    const focus = this._captureEditorFocus();
+    this._renderEditorBody();
+    const intent = this._focusIntent || focus;
+    this._focusIntent = null;
+    const generation = this._focusGeneration = (this._focusGeneration || 0) + 1;
+    if (intent) this._restoreEditorFocus(intent, generation, this._deepActiveElement());
+  }
+
+  _renderEditorBody() {
     if (!this._editor) return;
     this._edited();
     this._fields = [];
@@ -700,9 +868,14 @@ class HolidayPanel extends HTMLElement {
     this._liveBox = null;
     this._editor.replaceChildren();
     this._stopSimulation();
+    this._syncPanels();
     this._overview.hidden = this._view !== "overview";
     this._cols.hidden = this._view === "overview";
     if (this._view === "overview") return this._renderOverview();
+    this._editorHeading = el("h2", `${this._view[0].toUpperCase() + this._view.slice(1)} editor${this._draft?.name ? `: ${this._draft.name}` : ""}`, "editor-title");
+    this._editorHeading.id = `${this._uid}-editor-title`;
+    this._editorHeading.tabIndex = -1;
+    this._editor.append(this._editorHeading);
     if (this._draft !== null) this._editor.append(this._editBar());
     if (this._view === "palettes") return this._renderPaletteEditor();
     if (this._view === "audio") return this._renderAudioEditor();
@@ -755,7 +928,7 @@ class HolidayPanel extends HTMLElement {
 
   _section(key, title, defaultType, kindOf) {
     const container = el("div");
-    container.append(el("h2", title));
+    container.append(el("h3", title));
     const cards = el(key === "actions" ? "ol" : "div", undefined, key === "actions" ? "timeline" : "");
     if (key === "actions") cards.setAttribute("aria-label", "Routine action timeline");
     const items = Array.isArray(this._draft[key]) ? this._draft[key] : [];
@@ -773,11 +946,14 @@ class HolidayPanel extends HTMLElement {
       if (!this._commitBuffers()) return;
       this._collapsedActions.clear();
       this._draft[key] = (this._draft[key] || []).concat([this._blank(key, defaultType)]);
+      this._focusIntent = key === "actions" ? { type: "step", index: this._draft[key].length - 1 } : { type: "heading" };
       this._renderEditor();
     });
     const rawToggle = el("button", "Edit as JSON");
+    rawToggle._focusKey = `json-toggle:${key}`;
+    rawToggle.setAttribute("aria-expanded", "false");
     rawToggle.type = "button";
-    rawToggle.addEventListener("click", () => this._toggleRaw(key, container, cards, add, rawToggle));
+    rawToggle.addEventListener("click", () => this._toggleRaw(key, container, cards, add, rawToggle, true));
     const row = el("div", undefined, "row");
     row.append(add, rawToggle);
     container.append(row);
@@ -823,17 +999,24 @@ class HolidayPanel extends HTMLElement {
       if (!this._commitBuffers()) return;
       this._collapsedActions.clear();
       this._draft[section].splice(index, 1);
+      this._focusIntent = action && this._draft[section].length ? { type: "step", index: Math.min(index, this._draft[section].length - 1) } : { type: "heading" };
       this._renderEditor();
     });
     del.setAttribute("aria-label", `Remove ${action ? "step" : section} ${index + 1}`);
     if (action) {
       const title = el("div", undefined, "step-title");
       const icon = el("ha-icon"); icon.icon = type === "__raw__" ? "mdi:code-json" : STEP_ICONS[current] || "mdi:code-json";
+      icon.setAttribute("aria-hidden", "true");
       const marker = el("span", undefined, "badge");
-      title.append(icon, el("strong", `Step ${index + 1} · ${ACTION_SPECS[current]?.label || "Advanced action"}`), marker);
+      const heading = el("h4", `Step ${index + 1} · ${ACTION_SPECS[current]?.label || "Advanced action"}`);
+      heading.tabIndex = -1;
+      heading.id = `${this._uid}-step-${index}`;
+      title.append(icon, heading, marker);
       const summary = el("p", this._stepSummary(item), "step-summary");
       const collapse = el("button", this._collapsedActions.has(index) ? "Expand" : "Collapse");
       body.hidden = this._collapsedActions.has(index);
+      body.id = `${this._uid}-step-fields-${index}`;
+      collapse.setAttribute("aria-controls", body.id);
       collapse.setAttribute("aria-expanded", String(!body.hidden));
       collapse.setAttribute("aria-label", `Toggle fields for step ${index + 1}`);
       collapse.addEventListener("click", () => {
@@ -854,7 +1037,7 @@ class HolidayPanel extends HTMLElement {
       card.addEventListener("drop", event => this._dropStep(event, index));
       head.append(handle, collapse, duplicate);
       card.append(title, summary);
-      this._timelineCards.push({ card, marker, summary, index, body, collapse });
+      this._timelineCards.push({ card, marker, summary, index, body, collapse, heading });
     }
     head.append(typeField, up, down, del);
     card.append(head);
@@ -916,6 +1099,7 @@ class HolidayPanel extends HTMLElement {
     if (target < 0 || target >= list.length) return;
     this._collapsedActions.clear();
     [list[index], list[target]] = [list[target], list[index]];
+    this._focusIntent = section === "actions" ? { type: "step", index: target } : { type: "heading" };
     this._renderEditor();
   }
 
@@ -950,6 +1134,7 @@ class HolidayPanel extends HTMLElement {
     if (!Array.isArray(actions) || !Number.isInteger(index) || index < 0 || index >= actions.length) return;
     actions.splice(index + 1, 0, this._clone(actions[index]));
     this._collapsedActions.clear();
+    this._focusIntent = { type: "step", index: index + 1 };
     this._renderEditor();
   }
 
@@ -978,6 +1163,7 @@ class HolidayPanel extends HTMLElement {
     if (!Array.isArray(actions) || !Number.isInteger(target) || target < 0 || target >= actions.length || drag.index < 0 || drag.index >= actions.length) return;
     actions.splice(target, 0, actions.splice(drag.index, 1)[0]);
     this._collapsedActions.clear();
+    this._focusIntent = { type: "step", index: target };
     this._renderEditor();
   }
 
@@ -999,7 +1185,7 @@ class HolidayPanel extends HTMLElement {
     const routine = this._data.routines.find(r => String(r.id).toLowerCase() === String(this._selected || "").toLowerCase());
     const stats = routine?.statistics || {};
     const jobs = routine?.jobs || [];
-    this._liveBox.replaceChildren(el("h2", "Live execution"), el("p", `Runs: ${stats.run_count || 0} · Last run: ${stats.last_run || "Never"} · Last status: ${stats.last_status || "—"}. Live updates; no Refresh needed.`, "muted"));
+    this._liveBox.replaceChildren(el("h3", "Live execution"), el("p", `Runs: ${stats.run_count || 0} · Last run: ${stats.last_run || "Never"} · Last status: ${stats.last_status || "—"}. Live updates; no Refresh needed.`, "muted"));
     this._liveBox.append(el("p", routine?.cooldown_remaining > 0 ? `Cooldown: ${Math.ceil(routine.cooldown_remaining)}s remaining. Rejected requests do not extend it.` : "Cooldown ready (conditions and overlap policy still apply).", "hint"));
     if (stats.last_status && stats.last_status !== "running") this._liveBox.append(el("p", `Latest outcome: ${{done:"Completed",cancelled:"Cancelled",failed:"Failed",interrupted:"Interrupted on restart"}[stats.last_status] || stats.last_status}${stats.last_reason ? ` · ${stats.last_reason}` : ""}${stats.last_error_type ? ` · ${stats.last_error_type}` : ""}`));
     if (this._liveError) this._liveBox.append(el("p", "Live updates temporarily unavailable; retrying. Your edits are retained.", "field-error"));
@@ -1035,6 +1221,15 @@ class HolidayPanel extends HTMLElement {
       marker.hidden = !marker.textContent;
       summary.textContent = this._stepSummary(this._draft.actions?.[index]);
     }
+    if (routine) {
+      const key = JSON.stringify([routine.id, jobs.map(job => [job.run_id, job.status, job.step_index, job.completed_steps]), stats.last_finished_run_id, stats.last_status]);
+      if (key !== this._liveAnnouncementKey) {
+        this._liveAnnouncementKey = key;
+        const summary = jobs.slice(0, 3).map(job => job.status === "pending" ? job.queued ? "Queued, not started" : "Accepted, starting" : `Running step ${job.step_index === null ? "—" : job.step_index + 1} of ${job.total_steps}`);
+        if (stats.last_status && stats.last_status !== "running") summary.push(`Latest outcome: ${{done:"completed",cancelled:"cancelled",failed:"failed",interrupted:"interrupted"}[stats.last_status] || stats.last_status}`);
+        if (summary.length) this._announce(`${routine.name || routine.id}. ${summary.join(". ")}.`);
+      }
+    }
   }
 
   _scheduleLive(delay = 1000) {
@@ -1066,6 +1261,7 @@ class HolidayPanel extends HTMLElement {
     if (this._view !== "routines") await this._switchView("routines");
     if (this._view !== "routines" || this._pending || this._loading) return;
     this._wizard = { type, lights: [], players: [], sensor: "", asset: "", holiday: "", automatic: false };
+    this._focusIntent = { type: "heading" };
     this._setMessage(null);
     this._renderEditor();
   }
@@ -1135,6 +1331,7 @@ class HolidayPanel extends HTMLElement {
     for (let suffix = 2; ids.has(id.toLowerCase()); suffix++) id = `${base}_${suffix}`;
     const triggers = !config.automatic || type === "demo" ? [] : type === "christmas" ? [{ platform: "sun", event: "sunset" }] : [{ platform: "state", entity_id: config.sensor, to: "on" }];
     this._draft = { id, name: ROUTINE_TEMPLATES[type].name, actions, trigger: triggers, condition: config.holiday ? [{ holiday: config.holiday }] : [], policy: type === "christmas" ? "interrupt" : "skip", cooldown: type === "demo" ? 5 : type === "motion" ? 60 : 30 };
+    this._focusIntent = { type: "heading" };
     this._wizard = null;
     this._selected = null;
     this._resetHistory(false);
@@ -1255,6 +1452,7 @@ class HolidayPanel extends HTMLElement {
     if (!await this._mayDiscard("Create a palette and discard unsaved changes?")) return;
     this._selected = null;
     this._draft = {id:"",name:"",colors:["#ff8000","#8000ff"],default:false};
+    this._focusIntent = { type: "heading" };
     this._resetHistory(false);
     this._renderList();
     this._renderEditor();
@@ -1262,12 +1460,17 @@ class HolidayPanel extends HTMLElement {
 
   _swatches(colors) {
     const row = el("div", undefined, "swatches");
+    row.setAttribute("role", "list");
+    row.setAttribute("aria-label", "Color stops");
     for (const rgb of colors) {
       const swatch = el("span", undefined, "swatch");
       swatch.style.backgroundColor = this._rgbCSS(rgb);
       swatch.title = this._rgbHex(rgb);
-      swatch.setAttribute("aria-label", swatch.title);
-      row.append(swatch);
+      swatch.setAttribute("aria-hidden", "true");
+      const chip = el("span", undefined, "color-chip");
+      chip.setAttribute("role", "listitem");
+      chip.append(swatch, el("code", swatch.title));
+      row.append(chip);
     }
     return row;
   }
@@ -1293,6 +1496,7 @@ class HolidayPanel extends HTMLElement {
         picker.type = "color";
         picker.value = "#000000";
         picker.setAttribute("aria-label", `Pick color ${index+1}`);
+        picker._focusKey = `color-picker:${index}`;
         picker.addEventListener("change",()=>{draft.colors[index]=picker.value;this._renderEditor();});
         this._colorInputs.push(picker);
         const value = Array.isArray(color) ? this._rgbHex(color) : color;
@@ -1317,9 +1521,12 @@ class HolidayPanel extends HTMLElement {
     for (const field of [select("mode","Simulation mode",["fade_in","fade_out","cycle"]),select("curve","Simulation curve",["linear","ease_in","ease_out","ease_in_out","accelerate","decelerate"]),number("duration","Simulation duration (seconds)",{min:0.1,max:30,step:0.1}),number("cycles","Simulation cycles",{min:1,max:10,step:1})]) this._editor.append(this._field(field,this._simulationOptions,value=>{this._simulationOptions[field.key]=value;this._schedulePalettePreview();}));
     const stage=el("div",undefined,"simulation");
     this._simulationLight=el("div",undefined,"simulation-light");
+    this._simulationLight.setAttribute("aria-hidden", "true");
     this._simulationCaption=el("p","Load a valid palette to simulate.","simulation-caption");
     stage.append(this._simulationLight,this._simulationCaption);
     this._scrubber=el("input");this._scrubber.type="range";this._scrubber.min="0";this._scrubber.max="100";this._scrubber.step="0.1";this._scrubber.value="0";this._scrubber.setAttribute("aria-label","Simulation progress");
+    this._scrubber._focusKey = "simulation-progress";
+    this._scrubber.addEventListener("focus", () => this._stopSimulation());
     this._scrubber.addEventListener("input",()=>{this._stopSimulation();this._drawSimulation(Number(this._scrubber.value)/100);});
     const play=el("button","Play simulation");play.addEventListener("click",()=>this._playSimulation());
     const pause=el("button","Pause");pause.addEventListener("click",()=>this._stopSimulation());
@@ -1367,6 +1574,7 @@ class HolidayPanel extends HTMLElement {
     this._simulationLight.style.filter=`brightness(${frame.brightness/255})`;
     this._simulationCaption.textContent=`${time.toFixed(1)}s · Brightness ${Math.round(frame.brightness/255*100)}% · ${this._rgbHex(frame.rgb_color)}`;
     this._scrubber.value=String(progress*100);
+    this._scrubber.setAttribute("aria-valuetext", this._simulationCaption.textContent);
   }
 
   _stopSimulation() {
@@ -1377,7 +1585,7 @@ class HolidayPanel extends HTMLElement {
   _playSimulation() {
     this._stopSimulation();
     if (!this._paletteResult) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (this._motionQuery?.matches || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       this._setMessage("Reduced motion is enabled. Use the progress slider for a static preview.");
       return;
     }
@@ -1408,11 +1616,11 @@ class HolidayPanel extends HTMLElement {
     const assets=this._data.audio.filter(asset=>[asset.name,asset.id,...(asset.tags||[])].some(value=>String(value).toLowerCase().includes(query)));
     for(const asset of assets){
       const card=el("div",undefined,"audio-card");
-      const edit=el("button",asset.name);edit.addEventListener("click",()=>this._selectRoutine(asset.id));
+      const edit=el("button",asset.name);edit.setAttribute("aria-label", `Edit sound: ${asset.name}`);edit.setAttribute("aria-pressed", String(asset.id === this._selected));edit.addEventListener("click",()=>this._selectRoutine(asset.id));
       const audio=el("audio");audio.controls=true;audio.preload="none";audio.setAttribute("aria-label",`Browser preview: ${asset.name}`);audio.volume=this._browserVolume;
       audio.addEventListener("volumechange",()=>{this._browserVolume=audio.volume;});
       audio.addEventListener("error",()=>{if(this._audioNode===audio)this._setMessage("This browser could not decode the audio preview.",true);});
-      const preview=el("button","Listen in browser");preview.addEventListener("click",()=>this._previewAudio(asset,audio));
+      const preview=el("button","Listen in browser");preview.setAttribute("aria-label", `Listen in browser: ${asset.name}`);preview.addEventListener("click",()=>this._previewAudio(asset,audio));
       card.append(edit,el("p",`${Number(asset.duration_s||0).toFixed(1)}s · ${asset.content_type||"Audio"} · ${(Number(asset.size_bytes||0)/1024).toFixed(1)} KB`,"muted"),el("p",(asset.tags||[]).join(" · "),"hint"),audio,preview);
       this._list.append(card);
     }
@@ -1695,11 +1903,15 @@ class HolidayPanel extends HTMLElement {
     if (field.kind !== "json") label.setAttribute("aria-hidden", "true");
     wrap.append(label);
     const input = el(field.kind === "json" ? "textarea" : "ha-selector");
+    input.id = `${this._uid}-field-${++this._fieldIdentity}`;
+    input._focusKey = `field:${field.bufferKey || field.label}`;
+    label.htmlFor = input.id;
     const value = params[field.key];
     input.hass = this._hass;
     input.label = field.label;
     input.required = Boolean(field.required);
     input.disabled = Boolean(field.disabled);
+    input.helper = field.hint || "";
     let decode = value => value;
     if (field.kind === "boolean") {
       input.selector = { boolean: {} };
@@ -1734,13 +1946,13 @@ class HolidayPanel extends HTMLElement {
       input.selector = { text: {} };
       input.value = value === undefined || value === null ? "" : String(value);
     }
-    input.setAttribute("aria-label", field.label);
+    if (field.kind === "json") input.setAttribute("aria-label", field.label);
     const error = el("p", undefined, "field-error");
-    error.id = `field-error-${this._fields.length}`;
+    error.id = `${input.id}-error`;
     error.hidden = true;
     error.setAttribute("aria-live", "polite");
     input.setAttribute("aria-describedby", error.id);
-    const record = { field, input, error, invalid: false };
+    const record = { field, input, error, invalid: false, helper: field.hint || "" };
     this._fields.push(record);
     let lastValue = input.value;
     const update = raw => {
@@ -1770,7 +1982,12 @@ class HolidayPanel extends HTMLElement {
     }
     if (field.kind === "number" && !isEmpty(value)) this._validateField(record, Number(value));
     wrap.append(input);
-    if (field.hint) wrap.append(el("p", field.hint, "hint"));
+    if (field.hint && field.kind === "json") {
+      const hint = el("p", field.hint, "hint");
+      hint.id = `${input.id}-hint`;
+      input.setAttribute("aria-describedby", `${hint.id} ${error.id}`);
+      wrap.append(hint);
+    }
     wrap.append(error);
     return wrap;
   }
@@ -1778,8 +1995,11 @@ class HolidayPanel extends HTMLElement {
   _fieldError(record, message) {
     record.invalid = Boolean(message);
     record.error.hidden = !message;
-    record.error.textContent = message || "";
+    this._setText(record.error, message || "");
     record.input.setAttribute("aria-invalid", String(Boolean(message)));
+    // HA selectors forward helper text into the native input's own shadow root.
+    // Cross-shadow aria-describedby on the selector host alone cannot do that.
+    if (record.input.tagName?.toLowerCase() === "ha-selector") record.input.helper = [record.helper, message].filter(Boolean).join(" ");
   }
 
   _serviceError(message) {
@@ -1819,7 +2039,7 @@ class HolidayPanel extends HTMLElement {
     return !message;
   }
 
-  _toggleRaw(section, container, cards, add, toggle) {
+  _toggleRaw(section, container, cards, add, toggle, focus = false) {
     const raw = this._raw[section];
     if (raw) {
       if (!this._commitBuffers()) return;
@@ -1827,6 +2047,7 @@ class HolidayPanel extends HTMLElement {
       this._raw[section] = null;
       this._rawModes.delete(section);
       toggle.textContent = "Edit as JSON";
+      if (focus) this._focusIntent = { type: "key", key: toggle._focusKey };
       add.disabled = false;
       this._renderEditor();
       return;
@@ -1834,6 +2055,7 @@ class HolidayPanel extends HTMLElement {
     if (!this._rawModes.has(section) && Object.keys(this._buffers).length) {
       if (!this._commitBuffers()) return;
       this._rawModes.add(section);
+      if (focus) this._focusIntent = { type: "key", key: `json:${section}` };
       // Committing buffers replaces draft objects; rebuild every field closure.
       this._renderEditor();
       return;
@@ -1853,6 +2075,7 @@ class HolidayPanel extends HTMLElement {
         this._raw[section] = null;
         this._rawModes.delete(section);
         this._setMessage(null);
+        this._focusIntent = { type: "key", key: toggle._focusKey };
         this._renderEditor();
       } catch (error) {
         this._setMessage(`Invalid JSON: ${error.message}`, true);
@@ -1865,15 +2088,20 @@ class HolidayPanel extends HTMLElement {
     this._raw[section] = box;
     add.disabled = true;
     toggle.textContent = "Hide JSON";
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-controls", area.id);
+    if (focus) this._focusControl(area);
   }
 
   _bindJSON(area, key, value, validate) {
     area.value = this._buffers[key] ?? JSON.stringify(value, null, 2);
+    area.id = `${this._uid}-json-${++this._fieldIdentity}`;
+    area._focusKey = `json:${key}`;
     area.setAttribute("aria-label", `${key} JSON`);
     const record = { input: area, error: el("p", undefined, "field-error"), field: { label: key }, invalid: false };
     this._fields.push(record);
     area._jsonError = record.error;
-    record.error.id = `json-error-${this._fields.length}`;
+    record.error.id = `${area.id}-error`;
     record.error.hidden = true;
     area.setAttribute("aria-describedby", record.error.id);
     const change = () => {
@@ -2078,7 +2306,7 @@ class HolidayPanel extends HTMLElement {
     this._pending = pending;
     const busy = pending || this._loading;
     this._editor?.setAttribute("aria-busy", String(busy));
-    for (const control of this.shadowRoot.querySelectorAll?.("ha-button, ha-selector, textarea, input") || []) {
+    for (const control of this.shadowRoot.querySelectorAll?.("ha-button, button, ha-selector, textarea, input") || []) {
       if (busy) { if (control._wasDisabled === undefined) control._wasDisabled = control.disabled; control.disabled = true; }
       else if (control._wasDisabled !== undefined) { control.disabled = control._wasDisabled; delete control._wasDisabled; }
     }

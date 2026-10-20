@@ -248,6 +248,31 @@ Docs: `docs/calendar.md` and `docs/observability.md`. Keep elapsed cooldown sess
   registry removed and original definitions restored exactly. No real device effects.
   Docs: `docs/timeline.md` plus editor/setup/routine/statistics/README updates.
 
+### Responsive/accessibility finishing pass (second feature list: 10)
+
+- Complete for the sidebar and dashboard card: container-based reflow, wrapping
+  tabs/toolbars/long names, readable spacing/text, 44px custom targets, visible
+  theme-aware focus, primary-text selector labels/helpers and forced-color cues.
+- Labelled tab panels and manual-activation keyboard tabs (arrows/Home/End, native
+  Enter/Space, RTL-aware direction), skip/jump navigation, editor/step/JSON focus
+  restoration with generation/user-focus guards, described native modal dialogs.
+  Selector hints/errors forwarded into native controls via helper; unique JSON IDs.
+- Transitions announced without elapsed/cooldown polling chatter. Color swatches
+  have text equivalents. Simulator pauses on scrubber focus, preference changes,
+  hidden document and existing view/disconnect cleanup; spoken scrubber values.
+  Dashboard buttons retain identity/focus across pending and live state updates;
+  status regions avoid unchanged text writes. No backend/API changes or new runtime
+  dependency; version stays 0.1.0 and changes remain under Unreleased.
+- Verification: **527 Python tests /97.91%**, **92 frontend tests**, lint/hassfest/
+  HACS green. Live 40-case sweep (5 tabs ×4 container widths320/375/768/1100 ×normal/
+  200% root text) found no overflow/undersized custom controls. Native keyboard tab
+  activation, timeline/JSON focus, dialog Escape/return, simulator keyboard pause
+  and safe intercepted dashboard request/focus retention passed. Dashboard axe
+  audits passed light/dark; panel findings are confined to native HA selector
+  internals, documented without monkey-patching or claiming WCAG certification.
+  No persisted QA definitions/assets/jobs or real device effects were created.
+  See `docs/accessibility.md` for controls, verification and limitations.
+
 ### Resolved from the Phase 2 gap list
 
 - ~~**Phase 1 milestone lists "status services"**~~ — **dropped in Phase 3** (user

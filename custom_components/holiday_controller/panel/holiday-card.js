@@ -15,33 +15,40 @@ class HolidayCard extends HTMLElement {
     this._config = {};
     this._pending = false;
     const style = element("style", `
-      :host { display: block; }
-      ha-card { padding: 20px; color: var(--primary-text-color); }
+      :host { display:block; container:holiday-card / inline-size; font-size:1rem; line-height:1.5; }
+      *, *::before, *::after { box-sizing:border-box; }
+      ha-card { display:block; padding:20px; color:var(--primary-text-color); }
       h2 { margin: 0 0 12px; font-size: 1.2rem; font-weight: 500; }
       p { margin: 8px 0; }
       .subtle { color: var(--secondary-text-color); }
-      .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+      .controls { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:12px 0; }
       button, select { font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; padding: 10px; }
-      button { cursor: pointer; }
-      button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-      button[aria-pressed="true"] { background: var(--primary-color); color: var(--text-primary-color, white); }
+      button, select, input { min-width:0; min-height:44px; font-size:max(1rem, 16px); max-width:100%; }
+      button { cursor:pointer; overflow-wrap:anywhere; }
+      button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline:3px solid var(--primary-text-color); outline-offset:3px; }
+      button[aria-pressed="true"] { border:2px solid var(--primary-color); font-weight:700; text-decoration:underline; }
       button:disabled { cursor: default; opacity: .5; }
       label { display: block; margin-top: 12px; }
       select, input { width: 100%; box-sizing: border-box; margin: 8px 0; }
       input { accent-color: var(--primary-color); }
       #routines { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-      #error { color: var(--error-color, #db4437); overflow-wrap: anywhere; }
+      p, h2, label { overflow-wrap:anywhere; }
+      #error { color:var(--primary-text-color); border-inline-start:3px solid var(--error-color, #db4437); padding-inline-start:8px; }
       #stop { width: 100%; }
       .links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
-      a { color: var(--primary-color); }
+      a { color:var(--primary-text-color); text-decoration:underline; display:inline-flex; align-items:center; min-height:44px; }
+      .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
       [hidden] { display: none !important; }
-      @media (max-width: 360px) { .controls { grid-template-columns: 1fr; } }
+      @container holiday-card (max-width:360px) { ha-card { padding:12px; } .controls { grid-template-columns:minmax(0, 1fr); } }
+      @media (prefers-reduced-motion:reduce) { *, *::before, *::after { transition:none !important; animation:none !important; scroll-behavior:auto !important; } }
+      @media (forced-colors:active) { button[aria-pressed="true"] { border:3px solid Highlight; } }
     `);
     this._card = element("ha-card");
     this.shadowRoot.append(style, this._card);
     this._title = element("h2", "Holiday Controller");
     this._status = element("p", "Waiting for Home Assistant…", "status");
     this._status.setAttribute("role", "status");
+    this._status.setAttribute("aria-atomic", "true");
     this._detail = element("p", "", "detail");
     this._detail.className = "subtle";
     const label = element("label", "Holiday to force on");
@@ -50,6 +57,8 @@ class HolidayCard extends HTMLElement {
     this._holiday.setAttribute("aria-label", "Holiday to force on");
     const modes = element("div");
     modes.className = "controls";
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Controller override mode");
     this._modes = {};
     for (const [mode, name] of [["auto", "Auto"], ["force_on", "Force on"], ["force_off", "Force off"]]) {
       const button = element("button", name, mode);
@@ -70,16 +79,25 @@ class HolidayCard extends HTMLElement {
     this._volume.setAttribute("aria-label", "Master volume");
     this._volume.addEventListener("input", () => {
       this._volumeLabel.textContent = `Master volume: ${this._volume.value}%`;
+      this._volume.setAttribute("aria-valuetext", `${this._volume.value} percent`);
     });
     this._volume.addEventListener("change", () => this._call("set_master_volume", {
       volume_level: Number(this._volume.value) / 100,
     }));
     this._routines = element("div", undefined, "routines");
+    this._routines.setAttribute("role", "group");
+    this._routines.setAttribute("aria-label", "Run a routine (real devices; conditions and cooldown apply)");
+    this._routineButtons = new Map();
     this._stop = element("button", "Stop routines & fades", "stop");
     this._stop.type = "button";
     this._stop.addEventListener("click", () => this._call("stop", {}));
     this._error = element("p", "", "error");
     this._error.setAttribute("role", "alert");
+    this._error.hidden = true;
+    this._feedback = element("p", "", "feedback");
+    this._feedback.className = "sr-only";
+    this._feedback.setAttribute("role", "status");
+    this._feedback.setAttribute("aria-atomic", "true");
     const links = element("div");
     links.className = "links";
     const audio = element("a", "Browse audio");
@@ -88,7 +106,7 @@ class HolidayCard extends HTMLElement {
     upload.href = "/developer-tools/action";
     links.append(audio, upload);
     this._card.append(this._title, this._status, this._detail, label, this._holiday,
-      modes, this._volumeLabel, this._volume, this._routines, this._stop, this._error, links);
+      modes, this._volumeLabel, this._volume, this._routines, this._stop, this._error, this._feedback, links);
   }
 
   setConfig(config) {
@@ -112,20 +130,21 @@ class HolidayCard extends HTMLElement {
   }
 
   _render() {
+    const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
     const state = this._state();
     const ready = state && !["unknown", "unavailable"].includes(state.state);
     const attrs = ready ? state.attributes : {};
     this._title.textContent = this._config.title || "Holiday Controller";
     const mode = attrs.override_mode || "auto";
     if (!ready) {
-      this._status.textContent = "Holiday Controller unavailable — check the integration and sensor entity.";
+      setText(this._status, "Holiday Controller unavailable — check the integration and sensor entity.");
       this._detail.textContent = "";
     } else if (mode === "force_off") {
-      this._status.textContent = "Forced off — new runs are blocked";
+      setText(this._status, "Forced off — new runs are blocked");
       this._detail.textContent = "Select Auto to resume normal scheduling.";
     } else {
-      this._status.textContent = attrs.active ? `${attrs.name || state.state}${mode === "force_on" ? " (forced on)" : ""}` :
-        attrs.name ? `Upcoming: ${attrs.name}` : "No holiday configured";
+      setText(this._status, attrs.active ? `${attrs.name || state.state}${mode === "force_on" ? " (forced on)" : ""}` :
+        attrs.name ? `Upcoming: ${attrs.name}` : "No holiday configured");
       const countdown = !attrs.active && Number.isFinite(attrs.days_until) ? `In ${attrs.days_until} day${attrs.days_until === 1 ? "" : "s"}` : "";
       this._detail.textContent = [countdown, attrs.active_window || "", attrs.active ? (attrs.in_window ? "Window open" : "Outside window") : ""].filter(Boolean).join(" · ");
     }
@@ -150,37 +169,60 @@ class HolidayCard extends HTMLElement {
     if (this.shadowRoot.activeElement !== this._volume) {
       this._volume.value = String(percent);
       this._volumeLabel.textContent = `Master volume: ${percent}%`;
+      this._volume.setAttribute("aria-valuetext", `${percent} percent`);
     }
     this._volume.disabled = !ready || this._pending;
     const routines = Array.isArray(attrs.routines) ? attrs.routines : [];
-    const routineKey = JSON.stringify([routines, ready, mode, this._pending]);
-    if (routineKey !== this._routineKey) {
-      this._routines.replaceChildren(...routines.map(r => {
-        const button = element("button", `${r.name || r.id}${r.busy ? " — running" : ""}`);
+    const ids = routines.map(r => String(r.id).toLowerCase());
+    for (const r of routines) {
+      const id = String(r.id).toLowerCase();
+      let button = this._routineButtons.get(id);
+      if (!button) {
+        button = element("button");
         button.type = "button";
-        button.disabled = !ready || this._pending || mode === "force_off";
-        button.addEventListener("click", () => this._call("run_routine", { routine_id: r.id }));
-        return button;
-      }));
+        button.addEventListener("click", () => this._call("run_routine", { routine_id: button._routineId }));
+        this._routineButtons.set(id, button);
+      }
+      button._routineId = r.id;
+      setText(button, `${r.name || r.id}${r.busy ? " — running" : ""}`);
+      button.disabled = !ready || this._pending || mode === "force_off";
+    }
+    for (const id of this._routineButtons.keys()) if (!ids.includes(id)) this._routineButtons.delete(id);
+    this._stop.disabled = !ready || this._pending;
+    const routineKey = JSON.stringify([ids, Boolean(ready)]);
+    if (routineKey !== this._routineKey) {
+      const active = this.shadowRoot.activeElement;
+      const routineFocused = [...this._routines.children].includes(active);
+      this._routines.replaceChildren(...ids.map(id => this._routineButtons.get(id)));
       if (ready && !routines.length) this._routines.append(element("p", "No routines configured."));
       this._routineKey = routineKey;
+      if (routineFocused) (ids.map(id => this._routineButtons.get(id)).find(button => button === active && !button.disabled) || this._stop).focus?.();
     }
     this._stop.disabled = !ready || this._pending;
   }
 
   async _call(service, data) {
     if (!this._hass || this._pending) return;
+    const active = this.shadowRoot.activeElement;
     this._pending = true;
     this._error.textContent = "";
+    this._error.hidden = true;
+    this._feedback.textContent = "Sending request…";
     this._render();
     try {
       // No skip_conditions shortcut: dashboard runs use the same safety gates.
       await this._hass.callService(DOMAIN, service, data);
+      this._feedback.textContent = service === "run_routine" ? "Run requested. Conditions, cooldown and overlap policy still apply." : "Request sent.";
     } catch (error) {
       this._error.textContent = error?.message || String(error);
+      this._error.hidden = false;
+      this._feedback.textContent = "";
     } finally {
       this._pending = false;
       this._render();
+      // Disabling the active native control may move browser focus to the page.
+      // Restore only when focus has not moved to a different control meanwhile.
+      if (active?.isConnected !== false && !active?.disabled && !this.shadowRoot.activeElement && (!document.activeElement || document.activeElement === document.body || document.activeElement === this)) active?.focus?.();
     }
   }
 
@@ -202,7 +244,7 @@ class HolidayCardEditor extends HTMLElement {
       label.style.display = "block";
       label.style.margin = "12px 0";
       const input = element("input", undefined, key);
-      input.style.cssText = "display:block; box-sizing:border-box; width:100%; padding:10px; font:inherit";
+      input.style.cssText = "display:block; box-sizing:border-box; width:100%; min-height:44px; padding:10px; font:inherit; font-size:1rem; color:var(--primary-text-color); background:var(--secondary-background-color); border:1px solid var(--divider-color); border-radius:8px";
       input.addEventListener("change", () => {
         this._config = { ...this._config, [key]: input.value };
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));

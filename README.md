@@ -30,6 +30,7 @@ Routines now have a **visual action timeline**, **live step/cooldown feedback**,
 - [Holidays](docs/holidays.md) — visual calendar editor, date rules, management services.
 - [Sidebar editor](docs/editor.md) — HA-native controls, draft previews and safer editing.
 - [Timeline and templates](docs/timeline.md) — draggable steps, live feedback and safe starters.
+- [Accessibility](docs/accessibility.md) — responsive layouts, keyboard navigation and reduced motion.
 - [Overview and studio](docs/studio.md) — dashboard, palette designer/simulator and audio browser.
 - [HA calendar](docs/calendar.md) — all-day holiday dates, queries and native triggers.
 - [Events & statistics](docs/observability.md) — lifecycle events, sensors and persistence.
