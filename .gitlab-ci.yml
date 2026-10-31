@@ -5,6 +5,7 @@
 stages:
   - lint
   - test
+  - publish
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
@@ -59,3 +60,27 @@ frontend:
   image: node:24-alpine
   script:
     - node --test tests/frontend/*.test.cjs
+
+# GitLab Free approval gate: publishing is never automatic. Protect the default
+# branch and restrict Allowed to merge to the users permitted to run this job.
+# Keep deployment credentials protected and scoped to github-publication.
+publish_github:
+  stage: publish
+  image: alpine:3.22
+  cache: {}
+  variables:
+    GIT_DEPTH: "0"
+  environment:
+    name: github-publication
+    url: https://github.com/maarne/HA-Holiday-Controller
+  resource_group: github-publication
+  allow_failure: false
+  interruptible: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+    - when: never
+  before_script:
+    - apk add --no-cache git openssh-client
+  script:
+    - sh scripts/publish-github.sh

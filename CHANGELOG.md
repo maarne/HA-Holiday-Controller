@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GitLab Free-compatible manual GitHub publishing stage: protected default-branch
+  push pipelines only, after existing checks, using scoped File credentials and
+  verified SSH host keys. Publishes only the tested commit to the GitHub mirror's
+  main branch; rejects stale pipelines and never force-pushes or publishes tags.
+  Includes isolated fake-git regression tests and an operator setup guide.
 - **Responsive/accessibility finishing pass** — container-based sidebar/card layouts,
   wrapping controls and long labels, 44px custom targets, visible themed focus,
   labelled tab panels with manual keyboard activation, editor/timeline/JSON focus

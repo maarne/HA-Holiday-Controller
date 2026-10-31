@@ -33,6 +33,20 @@ retained original JSON. Commits/pushes are now user-authorized with detailed mes
 No release version/tag change or hardware-completion certification is implied. Additional
 hardening notes in the review document remain separate from these twelve resolved items.
 
+### Approved GitHub distribution pipeline (2026-10-31)
+
+GitLab Free/self-managed remains canonical. A final blocking manual `publish_github`
+job is restricted to protected default-branch push pipelines and runs only after all
+lint/test stages pass. An eligible human must click Run; this is not a separate
+reviewer/two-person approval feature. Protected File credentials are scoped to
+`github-publication`. The job publishes exactly the tested SHA to GitHub
+`maarne/HA-Holiday-Controller` main with pinned SSH verification, serialization,
+stale-pipeline checks and a normal non-force push. No tags, release creation or
+automatic HA installation. See [Publication setup](docs/github-publication.md).
+Validation: eight isolated publishing regressions and the full **577-test Python
+suite /97.25% coverage**, lint/format, shell syntax and documentation links passed.
+Real GitLab job execution/SSH access is intentionally left for human approval.
+
 ### Decisions log (locked before Phase 0)
 
 | Decision | Choice |

@@ -47,6 +47,10 @@ Routines now have a **visual action timeline**, **live step/cooldown feedback**,
 
 ## Installation
 
+GitLab maintainers can publish the GitHub mirror through a manually approved pipeline
+job. See [GitHub publication](docs/github-publication.md) for setup and GitLab Free
+approval controls. This publishes code, not an automatic HA deployment or release.
+
 ### HACS (recommended)
 
 1. Add this repository as a custom repository in HACS (type: Integration).
