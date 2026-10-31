@@ -49,9 +49,64 @@ the resulting push; that downstream result is separate from the GitLab publishin
 
 ## Releases and Home Assistant updates
 
-This job updates GitHub **main only**. It does not publish old tags, bump the manifest,
-create GitHub releases, or automatically upgrade HA. Versioned HACS releases need a
-separately authorized release/tag workflow with matching manifest versions.
+The branch publishing job updates GitHub **main only**. The separate `publish_release`
+job publishes one protected stable tag and its GitHub Release after another manual
+Run click. Neither job automatically upgrades HA or creates GitLab tags.
+
+### Manual setup for the first release, v0.2.0
+
+1. Create a GitHub fine-grained token limited to `maarne/HA-Holiday-Controller`,
+   **Contents: Read and write**, with an expiration date. Store it in GitLab as
+   `GH_TOKEN`, **Variable** type, **Masked**, **Protected**, scope **`github-release`**.
+   Do not enter it as a manual-job override or put it in a repository URL.
+2. Add two additional entries for the existing `GITHUB_DEPLOY_KEY` and
+   `GITHUB_KNOWN_HOSTS`, **File**, **Visible**, **Protected**, scope **`github-release`**.
+   Keep their original `github-publication` entries too. Preserve the private key's
+   final newline. Scope matching is exact; the release job cannot use branch-only
+   credentials. No secret is needed in a tracked file.
+3. Under GitLab **Settings → Repository → Protected tags**, protect **`v*`** and
+   restrict creation to your release operators (for example Maintainers).
+4. Let the latest version-preparation commit's **main** pipeline pass, then manually
+   run `publish_github`. Wait for the GitHub validation workflow to pass too. Do not
+   advance main again before finishing this release: both branch tips must equal
+   the release tag's tested commit when the release job runs.
+5. On your local GitLab checkout, fetch and tag that **exact prepared commit**:
+
+   ```bash
+   git fetch origin
+   git tag -a v0.2.0 <prepared-commit-sha> -m "Release v0.2.0"
+   git push origin refs/tags/v0.2.0
+   ```
+
+   Alternatively use GitLab's New tag form, choosing the exact commit and a tag
+   message. Creating the tag starts tests; it does not publish a GitHub release.
+6. Open the **v0.2.0 tag pipeline**, wait for checks, then manually Run
+   **`publish_release`**. The branch publishing job is absent from tag pipelines.
+7. Confirm <https://github.com/maarne/HA-Holiday-Controller/releases/tag/v0.2.0>
+   and the resulting GitHub validation workflow. GitHub supplies source archives;
+   no custom ZIP asset is required for the normal HACS integration layout. Add the
+   GitHub repository in HACS as a custom **Integration** repository if not already added.
+
+### Release safeguards and retries
+
+The job requires a protected `vMAJOR.MINOR.PATCH` push pipeline, matching manifest
+version and dated changelog section. It checks the tested SHA against the source tag,
+GitLab default-branch tip and approved GitHub main. It pushes only that tag, without
+force, and refuses a GitHub tag pointing elsewhere. It creates a stable, non-draft
+GitHub Release whose notes come from that version's changelog section. Existing
+releases are never edited; unexpected draft/prerelease state requires manual review.
+
+If the tag push succeeded but the API call failed, correct credentials and retry the
+same job: it reuses the matching tag without moving it. A completed release retry is
+a no-op while commit guards still pass. If branch tips have since moved, the job
+fails closed; inspect the existing release instead of changing the tag to bypass it.
+Branch publication and release share a resource group to avoid concurrent mirror
+updates. Never force-update a published version; fix mistakes with a new version.
+
+For future releases, update the manifest and dated changelog on main, approve branch
+publication, then repeat with a new protected tag. Do not use `git push --tags`, which
+could export the old v0.1.0 tag unintentionally. Release preparation alone never creates
+tags, calls the release API, or auto-publishes anything.
 
 ## Troubleshooting
 

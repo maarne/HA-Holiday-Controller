@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-31
+
 ### Added
 
+- Separate protected-tag manual release workflow with manifest/changelog and approved
+  commit checks, exact tag publishing, retry-safe GitHub Release creation and scoped
+  release credentials. Nothing releases automatically when a tag is created.
 - GitLab Free-compatible manual GitHub publishing stage: protected default-branch
   push pipelines only, after existing checks, using scoped File credentials and
   verified SSH host keys. Publishes only the tested commit to the GitHub mirror's
@@ -147,4 +152,5 @@ Initial release. Requires Home Assistant **2026.10** or newer.
 - **Busy sensors** — a per-routine `binary_sensor` that reflects whether a routine is
   currently running.
 
+[0.2.0]: https://github.com/maarne/HA-Holiday-Controller/releases/tag/v0.2.0
 [0.1.0]: https://gitlab.arnefam.com/arnefam/home-assistant-holidays/-/releases/v0.1.0

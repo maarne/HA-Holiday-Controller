@@ -14,7 +14,7 @@ SCRIPT = ROOT / "scripts/publish-github.sh"
 def test_pipeline_publication_requires_manual_protected_push_after_tests():
     config = yaml.safe_load((ROOT / ".gitlab-ci.yml").read_text())
     job = config["publish_github"]
-    assert config["stages"] == ["lint", "test", "publish"]
+    assert config["stages"] == ["lint", "test", "publish", "release"]
     assert job["stage"] == "publish" and "needs" not in job
     assert job["allow_failure"] is False and job["interruptible"] is False
     assert job["rules"][0]["when"] == "manual"

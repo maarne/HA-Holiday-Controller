@@ -47,6 +47,21 @@ Validation: eight isolated publishing regressions and the full **577-test Python
 suite /97.25% coverage**, lint/format, shell syntax and documentation links passed.
 Real GitLab job execution/SSH access is intentionally left for human approval.
 
+### Version 0.2.0 preparation and gated releases (2026-10-31)
+
+User approved version0.2.0. Manifest/README/changelog prepared; no tag or GitHub Release
+created by the assistant. A separate protected stable-tag manual `publish_release`
+job follows existing tests, uses `github-release`-scoped SSH File variables +masked
+GH_TOKEN, checks manifest/changelog and exact GitLab/GitHub branch-tip commits, pushes
+one tag and creates version-section release notes. Matching existing tags/releases are
+safe to retry; conflicting tags or unexpected draft/prerelease states are not changed.
+Branch and release jobs share serialization. Operator creates the protected tag only
+after approving main publication; credentials and first live release remain manual.
+See [release steps](docs/github-publication.md#manual-setup-for-the-first-release-v020).
+Verification: **589 Python tests /97.25%**, **95 frontend tests**, Ruff lint/format,
+hassfest/local HACS, version/changelog and relative-link checks passed. No live
+GitHub release call or tag push was performed; real credentials await operator use.
+
 ### Decisions log (locked before Phase 0)
 
 | Decision | Choice |

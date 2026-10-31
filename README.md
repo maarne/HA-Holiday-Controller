@@ -5,7 +5,7 @@ holidays, attach **routines** (a choreographed sequence of light/color fades, so
 and delays), and trigger them from anything in HA — motion sensors, buttons, your own
 automations — with holiday/time/weekday gating handled for you.
 
-> **Status:** v0.1.0 — feature-complete and release-ready for Home Assistant 2026.10+.
+> **Status:** v0.2.0 prepared — publication requires the manually approved tag/release workflow.
 > Shipped: holiday calendar, fades, sound, routines, blueprints, validated audio
 > library, dashboard card, persistent overrides/master volume, busy sensors, named
 > palettes, integration-owned triggers (no automation needed) and a sidebar routine

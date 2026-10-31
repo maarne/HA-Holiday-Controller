@@ -320,6 +320,8 @@ validation. No unrelated features, dependency overhaul or automatic migration/de
 - Choose a release version/cache-busting policy when releasing. Keeping manifest
   `0.1.0` throughout unreleased development requires manual asset-cache refreshes;
   no version/tag/push is made as part of this review.
+  Subsequent user authorization prepared `0.2.0` and the separate manual release
+  workflow; actual tags/releases remain operator-triggered.
 
 The user has authorized local commits and GitLab pushes with detailed messages.
 Release versions, tags and force pushes still require explicit approval.
